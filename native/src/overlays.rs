@@ -1,8 +1,12 @@
 //! Floating layers: toast, confirmations, the LGR deductions drawer and the settings modal.
 use crate::icons;
 use crate::kit::{self, fill, galley, hline};
-use crate::theme::{Palette, Weight, sans};
-use crate::{Controlab, ToastKind};
+use crate::theme::{Palette, Weight, mono, sans};
+use crate::{Controlab, PendingUpdateInstall, ToastKind};
+use controlab_updater::{
+    AvailableUpdate, EnvironmentInfo, FailureStage, IntegrityStatus, SignatureStatus, UpdaterState,
+    format_bytes_pt_br,
+};
 use eframe::egui::{self, Color32, Rect, Sense, Stroke, pos2, vec2};
 
 impl Controlab {
@@ -23,12 +27,29 @@ impl Controlab {
                     } else if let Some(i) = self.pending_save.take() {
                         let path = self.documents[i].path.clone();
                         self.write_document(i, path, true);
+                    } else if let Some(pending) = self.pending_update_install.take() {
+                        match pending {
+                            PendingUpdateInstall::DownloadAndInstall(update) => {
+                                self.trigger_update_download(update, true);
+                            }
+                            PendingUpdateInstall::InstallReady {
+                                update,
+                                file_path,
+                                integrity,
+                                signature,
+                            } => {
+                                self.trigger_update_install(
+                                    update, file_path, integrity, signature,
+                                );
+                            }
+                        }
                     }
                 }
                 Some(false) => {
                     self.confirm = None;
                     self.pending_close = None;
                     self.pending_save = None;
+                    self.pending_update_install = None;
                 }
                 None => {}
             }
@@ -297,7 +318,8 @@ impl Controlab {
         let body_pad = if compact { 16.0 } else { 24.0 };
         let mut theme_choice = None;
         let mut scale_choice = None;
-        let mut check = false;
+        let mut auto_check_toggled: Option<bool> = None;
+        let mut updater_action = UpdaterUiAction::None;
         let mut open_url = None;
         let top = (screen.height() * 0.07).clamp(16.0, 72.0);
         egui::Area::new(egui::Id::new("settings")).order(egui::Order::Foreground).fixed_pos(pos2(screen.center().x - width / 2.0, screen.top() + top)).show(ctx, |ui| {
@@ -353,34 +375,114 @@ impl Controlab {
                         });
                         ui.add_space(24.0);
                         section(ui, p, Some(icons::EXPORT), "Atualizações do Aplicativo");
+                        let env_info = self.updater_env.clone();
+                        let channel = self.updater_channel;
+                        let policy = self.updater_policy.clone();
+                        let current_state = self.updater_state.clone();
+                        let mut auto_check = self.prefs.auto_check_updates;
                         card(ui, p, |ui| {
-                            ui.allocate_ui_with_layout(vec2(ui.available_width(), 0.0), if compact{egui::Layout::top_down(egui::Align::Min)}else{egui::Layout::left_to_right(egui::Align::Center)},|ui| {
-                                ui.vertical(|ui| {
-                                    ui.set_max_width(if compact{ui.available_width()}else{width-48.0-30.0-190.0});
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 6.0;
-                                        kit::text(ui, "Versão Instalada", sans(13.0, Weight::Regular), p.muted);
-                                        badge(ui, concat!("v", env!("CARGO_PKG_VERSION")), crate::theme::mono(13.6, Weight::Bold), p.text, p.header, p.border);
+                            ui.allocate_ui_with_layout(
+                                vec2(ui.available_width(), 0.0),
+                                if compact {
+                                    egui::Layout::top_down(egui::Align::Min)
+                                } else {
+                                    egui::Layout::left_to_right(egui::Align::Center)
+                                },
+                                |ui| {
+                                    ui.vertical(|ui| {
+                                        ui.set_max_width(if compact {
+                                            ui.available_width()
+                                        } else {
+                                            (width - 48.0 - 30.0 - 195.0).max(160.0)
+                                        });
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                            kit::text(ui, "Versão Instalada", sans(13.0, Weight::Regular), p.muted);
+                                            badge(
+                                                ui,
+                                                concat!("v", env!("CARGO_PKG_VERSION")),
+                                                mono(13.6, Weight::Bold),
+                                                p.text,
+                                                p.header,
+                                                p.border,
+                                            );
+                                            badge(
+                                                ui,
+                                                &format!("Canal: {}", channel.display_pt_br()),
+                                                sans(11.5, Weight::SemiBold),
+                                                p.muted,
+                                                p.header,
+                                                p.border,
+                                            );
+                                        });
+                                        ui.add_space(6.0);
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                            badge(
+                                                ui,
+                                                &env_info.summary_badge(),
+                                                sans(11.5, Weight::SemiBold),
+                                                p.accent,
+                                                p.accent.gamma_multiply(0.1),
+                                                p.accent.gamma_multiply(0.35),
+                                            );
+                                        });
+                                        ui.add_space(6.0);
+                                        kit::paragraph(
+                                            ui,
+                                            &format!(
+                                                "Formato detectado: {}. Consulta, verifica SHA-256 + assinatura Ed25519 e instala atualizações nativas.",
+                                                env_info.install_format.display_pt_br()
+                                            ),
+                                            sans(12.8, Weight::Regular),
+                                            p.muted,
+                                        );
                                     });
-                                    ui.add_space(6.0);
-                                    badge(ui, &environment(), sans(11.5, Weight::SemiBold), p.accent, p.accent.gamma_multiply(0.1), p.accent.gamma_multiply(0.35));
-                                    ui.add_space(6.0);
-                                    kit::paragraph(ui, "Consulte a versão estável mais recente publicada no GitHub Releases.", sans(13.0, Weight::Regular), p.muted);
-                                });
-                                ui.allocate_ui_with_layout(vec2(ui.available_width(), 40.0), if compact{egui::Layout::left_to_right(egui::Align::Center)}else{egui::Layout::right_to_left(egui::Align::Center)}, |ui| {
-                                    let label = match &self.update {
-                                        Some(UpdateState::Loading) => "Verificando...",
-                                        Some(_) => "Verificar Novamente",
-                                        None => "Verificar Atualizações",
-                                    };
-                                    if action_button(ui, p, icons::REFRESH, label, !matches!(self.update, Some(UpdateState::Loading))).clicked() {
-                                        check = true;
-                                    }
-                                });
-                            });
-                            if let Some(state) = &self.update {
+                                    ui.allocate_ui_with_layout(
+                                        vec2(ui.available_width(), 40.0),
+                                        if compact {
+                                            egui::Layout::left_to_right(egui::Align::Center)
+                                        } else {
+                                            egui::Layout::right_to_left(egui::Align::Center)
+                                        },
+                                        |ui| {
+                                            let busy = current_state.is_busy();
+                                            let label = match &current_state {
+                                                UpdaterState::Checking => "Verificando...",
+                                                UpdaterState::Idle => "Verificar Atualizações",
+                                                _ => "Verificar Novamente",
+                                            };
+                                            if action_button(ui, p, icons::REFRESH, label, !busy).clicked() {
+                                                updater_action = UpdaterUiAction::Check;
+                                            }
+                                        },
+                                    );
+                                },
+                            );
+                            ui.add_space(10.0);
+                            if ui
+                                .checkbox(
+                                    &mut auto_check,
+                                    egui::RichText::new("Verificar atualizações automaticamente ao iniciar")
+                                        .font(sans(13.0, Weight::Regular))
+                                        .color(p.text),
+                                )
+                                .changed()
+                            {
+                                auto_check_toggled = Some(auto_check);
+                            }
+                            if !matches!(current_state, UpdaterState::Idle) {
                                 ui.add_space(12.0);
-                                update_box(ui, p, state, &mut open_url);
+                                update_box(
+                                    ui,
+                                    p,
+                                    &current_state,
+                                    &env_info,
+                                    &policy,
+                                    compact,
+                                    &mut updater_action,
+                                    &mut open_url,
+                                );
                             }
                             ui.add_space(12.0);
                             let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
@@ -439,9 +541,78 @@ impl Controlab {
             self.prefs.scale = scale;
             self.save_preferences();
         }
-        if check {
-            self.update = Some(UpdateState::Loading);
-            self.send("updates", serde_json::json!({"action":"check_updates"}));
+        if let Some(enabled) = auto_check_toggled {
+            self.prefs.auto_check_updates = enabled;
+            self.save_preferences();
+        }
+        match updater_action {
+            UpdaterUiAction::None => {}
+            UpdaterUiAction::Check => self.trigger_update_check(),
+            UpdaterUiAction::Download(update) => self.trigger_update_download(update, false),
+            UpdaterUiAction::RequestDownloadAndInstall(update) => {
+                let dirty_warn = if self.has_unsaved_work() {
+                    "\n\nAtenção: existem scripts ou diagramas com alterações não salvas. Salve-os antes de prosseguir se não quiser descartá-los."
+                } else {
+                    ""
+                };
+                let ver = update.version.clone();
+                self.pending_update_install =
+                    Some(PendingUpdateInstall::DownloadAndInstall(update));
+                self.confirm = Some((
+                    format!("Instalar ControLAB v{ver}"),
+                    format!(
+                        "Deseja baixar, verificar a integridade SHA-256 + assinatura Ed25519 e instalar o ControLAB v{ver} agora?{dirty_warn}"
+                    ),
+                ));
+            }
+            UpdaterUiAction::RequestInstallReady {
+                update,
+                file_path,
+                integrity,
+                signature,
+            } => {
+                let dirty_warn = if self.has_unsaved_work() {
+                    "\n\nAtenção: existem scripts ou diagramas com alterações não salvas. Salve-os antes de confirmar a instalação."
+                } else {
+                    ""
+                };
+                let ver = update.version.clone();
+                self.pending_update_install = Some(PendingUpdateInstall::InstallReady {
+                    update,
+                    file_path,
+                    integrity,
+                    signature,
+                });
+                self.confirm = Some((
+                    format!("Confirmar instalação da v{ver}"),
+                    format!(
+                        "O instalador da versão v{ver} foi verificado. Deseja iniciar a instalação nativa agora?{dirty_warn}"
+                    ),
+                ));
+            }
+            UpdaterUiAction::Cancel => self.cancel_update(),
+            UpdaterUiAction::Restart => self.request_restart(ctx),
+            UpdaterUiAction::OpenAndroidUnknownSources => {
+                if let Some(ref updater) = self.updater
+                    && let Err(err) = updater.open_android_unknown_sources()
+                {
+                    self.toast(err, ToastKind::Error);
+                }
+            }
+            UpdaterUiAction::ExportAndroidBackup => {
+                #[cfg(target_os = "android")]
+                match crate::android::updater::export_user_data_backup() {
+                    Ok(path) => {
+                        self.toast(format!("Backup exportado em: {path}"), ToastKind::Success)
+                    }
+                    Err(err) => self.toast(err, ToastKind::Error),
+                }
+                #[cfg(not(target_os = "android"))]
+                self.toast(
+                    "Backup Android disponível apenas no dispositivo Android.",
+                    ToastKind::Info,
+                );
+            }
         }
         if let Some(url) = open_url {
             ctx.open_url(egui::OpenUrl::new_tab(url));
@@ -452,109 +623,95 @@ impl Controlab {
     }
 }
 
-const REPOSITORY: &str = "https://github.com/enthonyaraujo/controlab";
+const REPOSITORY: &str = "https://github.com/enthonyaraujo/controLAB";
 
-pub enum UpdateState {
-    Loading,
-    UpToDate,
-    Available {
-        version: String,
-        date: String,
-        url: String,
+enum UpdaterUiAction {
+    None,
+    Check,
+    Download(AvailableUpdate),
+    RequestDownloadAndInstall(AvailableUpdate),
+    RequestInstallReady {
+        update: AvailableUpdate,
+        file_path: std::path::PathBuf,
+        integrity: IntegrityStatus,
+        signature: SignatureStatus,
     },
-    Failed(String),
+    Cancel,
+    Restart,
+    OpenAndroidUnknownSources,
+    ExportAndroidBackup,
 }
 
-impl UpdateState {
-    /// Interprets the `check_updates` reply with the previous semantic version comparison.
-    pub fn from_reply(reply: &serde_json::Value) -> Self {
-        if reply["success"].as_bool() != Some(true) {
-            return Self::Failed(
-                reply["error"]
-                    .as_str()
-                    .unwrap_or("Verifique sua conexão à internet.")
-                    .to_owned(),
-            );
-        }
-        let tag = reply["tag_name"]
-            .as_str()
-            .unwrap_or("")
-            .trim_start_matches('v')
-            .to_owned();
-        let parse = |v: &str| {
-            v.split('.')
-                .map(|n| n.trim().parse::<u64>().unwrap_or(0))
-                .collect::<Vec<_>>()
-        };
-        if !tag.is_empty() && parse(&tag) > parse(env!("CARGO_PKG_VERSION")) {
-            let date = reply["published_at"].as_str().unwrap_or("");
-            let date = if date.len() >= 10 {
-                format!("{}/{}/{}", &date[8..10], &date[5..7], &date[0..4])
-            } else {
-                String::new()
-            };
-            Self::Available {
-                version: tag,
-                date,
-                url: reply["html_url"]
-                    .as_str()
-                    .map_or(format!("{REPOSITORY}/releases"), str::to_owned),
-            }
-        } else {
-            Self::UpToDate
-        }
-    }
-}
-
-fn environment() -> String {
-    let os = if cfg!(target_os = "android") {
-        "Android"
-    } else if cfg!(windows) {
-        "Windows"
-    } else if cfg!(target_os = "macos") {
-        "macOS"
-    } else {
-        "Linux"
-    };
-    format!("{os} • Aplicativo nativo")
-}
-
-fn update_box(ui: &mut egui::Ui, p: &Palette, state: &UpdateState, open_url: &mut Option<String>) {
-    let (tone, title, text) = match state {
-        UpdateState::Loading => (
-            None,
-            String::new(),
-            "Consultando os lançamentos mais recentes no GitHub...".to_owned(),
-        ),
-        UpdateState::UpToDate => (
+#[allow(clippy::too_many_arguments)]
+fn update_box(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    state: &UpdaterState,
+    env_info: &EnvironmentInfo,
+    policy: &controlab_updater::AuthenticityPolicy,
+    compact: bool,
+    action: &mut UpdaterUiAction,
+    open_url: &mut Option<String>,
+) {
+    let (tone, title) = match state {
+        UpdaterState::Idle => return,
+        UpdaterState::Checking => (None, "Consultando lançamentos no GitHub...".to_owned()),
+        UpdaterState::UpToDate {
+            current_version, ..
+        } => (
             Some(p.stable),
-            format!(
-                "Você já está com a versão mais recente (v{})!",
-                env!("CARGO_PKG_VERSION")
-            ),
-            format!(
-                "Seu sistema ({}) está atualizado com as últimas melhorias de engenharia e controle.",
-                environment()
-            ),
+            format!("Você já está com a versão mais recente (v{current_version})!"),
         ),
-        UpdateState::Available { version, date, .. } => (
+        UpdaterState::Available(upd) => (
             Some(p.dependent),
             format!(
-                "Nova versão disponível: v{version}{}",
-                if date.is_empty() {
+                "Nova versão disponível: v{}{}",
+                upd.version,
+                if upd.published_date_br.is_empty() {
                     String::new()
                 } else {
-                    format!(" ({date})")
+                    format!(" ({})", upd.published_date_br)
                 }
             ),
-            "Uma versão mais recente do ControLAB está pronta para instalação.".to_owned(),
         ),
-        UpdateState::Failed(message) => (
+        UpdaterState::Downloading { update, .. } => (
+            Some(p.dependent),
+            format!("Baixando ControLAB v{}...", update.version),
+        ),
+        UpdaterState::Verifying { update, .. } => (
+            Some(p.dependent),
+            format!(
+                "Verificando integridade e assinatura da v{}...",
+                update.version
+            ),
+        ),
+        UpdaterState::ReadyToInstall { update, .. } => (
+            Some(p.stable),
+            format!("ControLAB v{} pronto para instalar", update.version),
+        ),
+        UpdaterState::Installing { update, .. } => (
+            Some(p.dependent),
+            format!("Instalando ControLAB v{}...", update.version),
+        ),
+        UpdaterState::Completed { version, .. } => (
+            Some(p.stable),
+            if version.is_empty() {
+                "Atualização concluída com sucesso!".to_owned()
+            } else {
+                format!("ControLAB v{version} instalado com sucesso!")
+            },
+        ),
+        UpdaterState::Failed { stage, .. } => (
             Some(p.marginal),
-            "Não foi possível consultar a API do GitHub".to_owned(),
-            message.clone(),
+            match stage {
+                FailureStage::Check => "Não foi possível consultar atualizações".to_owned(),
+                FailureStage::Download => "Falha no download da atualização".to_owned(),
+                FailureStage::Verify => "Falha na verificação de segurança".to_owned(),
+                FailureStage::Install => "Instalação não concluída".to_owned(),
+            },
         ),
     };
+
     let (bg, border) = tone.map_or((p.inset, p.border), |t| (t.bg, t.border));
     kit::frame(bg, border, 4, 12).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -565,25 +722,375 @@ fn update_box(ui: &mut egui::Ui, p: &Palette, state: &UpdateState, open_url: &mu
                 sans(13.6, Weight::Bold),
                 tone.map_or(p.text, |t| t.fg),
             );
-            ui.add_space(4.0);
+            ui.add_space(6.0);
         }
-        kit::paragraph(ui, &text, sans(13.0, Weight::Regular), p.text);
+
         match state {
-            UpdateState::Available { url, .. } => {
+            UpdaterState::Idle => {}
+            UpdaterState::Checking => {
+                kit::paragraph(
+                    ui,
+                    "Consultando metadados de release, manifesto assinado e pacotes compatíveis...",
+                    sans(13.0, Weight::Regular),
+                    p.text,
+                );
+            }
+            UpdaterState::UpToDate { .. } => {
+                kit::paragraph(
+                    ui,
+                    &format!(
+                        "Seu sistema ({}) está atualizado com as últimas melhorias científicas e de interface.",
+                        env_info.summary_badge()
+                    ),
+                    sans(13.0, Weight::Regular),
+                    p.text,
+                );
+            }
+            UpdaterState::Available(upd) => {
+                render_available_details(ui, p, upd, policy, compact, action, open_url);
+            }
+            UpdaterState::Downloading {
+                update,
+                downloaded_bytes,
+                total_bytes,
+                speed_bps,
+                ..
+            } => {
+                let pct = if *total_bytes > 0 {
+                    ((*downloaded_bytes as f32 / *total_bytes as f32) * 100.0).clamp(0.0, 100.0)
+                } else {
+                    0.0
+                };
+                progress_bar(ui, p, pct / 100.0);
+                ui.add_space(6.0);
+                let size_text = if *total_bytes > 0 {
+                    format!(
+                        "{:.0}% • {} / {}",
+                        pct,
+                        format_bytes_pt_br(*downloaded_bytes),
+                        format_bytes_pt_br(*total_bytes)
+                    )
+                } else {
+                    format!("{} baixados", format_bytes_pt_br(*downloaded_bytes))
+                };
+                let speed_text = if *speed_bps > 0 {
+                    format!(" ({}/s)", format_bytes_pt_br(*speed_bps))
+                } else {
+                    String::new()
+                };
+                kit::paragraph(
+                    ui,
+                    &format!("{size_text}{speed_text}"),
+                    mono(12.2, Weight::SemiBold),
+                    p.text,
+                );
+                if let Some(ref art) = update.artifact {
+                    ui.add_space(2.0);
+                    kit::paragraph(ui, &art.filename, sans(12.0, Weight::Regular), p.muted);
+                }
+                ui.add_space(8.0);
+                if secondary_button(ui, p, icons::CLEAR, "Cancelar").clicked() {
+                    *action = UpdaterUiAction::Cancel;
+                }
+            }
+            UpdaterState::Verifying { .. } => {
+                kit::paragraph(
+                    ui,
+                    "Calculando SHA-256 e validando assinatura criptográfica Ed25519...",
+                    sans(13.0, Weight::Regular),
+                    p.text,
+                );
+            }
+            UpdaterState::ReadyToInstall {
+                update,
+                file_path,
+                integrity,
+                signature,
+            } => {
+                render_verification_badges(ui, p, integrity, signature);
+                ui.add_space(6.0);
+                kit::paragraph(
+                    ui,
+                    &format!("Arquivo verificado: {}", file_path.display()),
+                    mono(11.8, Weight::Regular),
+                    p.muted,
+                );
+                if let Some(ref warn) = update.compatibility_warning {
+                    ui.add_space(6.0);
+                    kit::paragraph(ui, warn, sans(12.5, Weight::SemiBold), p.marginal.fg);
+                }
+                let can_install = policy.authorize_install(integrity, signature).is_ok();
+                ui.add_space(10.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if action_button(ui, p, icons::EXPORT, "Instalar Atualização", can_install)
+                        .clicked()
+                    {
+                        *action = UpdaterUiAction::RequestInstallReady {
+                            update: (**update).clone(),
+                            file_path: file_path.clone(),
+                            integrity: integrity.clone(),
+                            signature: signature.clone(),
+                        };
+                    }
+                    if env_info.platform == controlab_updater::Platform::Android
+                        && update.compatibility_warning.is_some()
+                        && secondary_button(ui, p, icons::SAVE, "Exportar Backup").clicked()
+                    {
+                        *action = UpdaterUiAction::ExportAndroidBackup;
+                    }
+                });
+                if !can_install {
+                    ui.add_space(6.0);
+                    kit::paragraph(
+                        ui,
+                        "Instalação automática bloqueada porque a assinatura Ed25519 não pôde ser validada. Use o link do GitHub Releases para inspeção manual.",
+                        sans(12.2, Weight::Regular),
+                        p.marginal.fg,
+                    );
+                }
                 ui.add_space(8.0);
                 if link(ui, p, "Abrir Release no GitHub →").clicked() {
-                    *open_url = Some(url.clone());
+                    *open_url = Some(update.release_url.clone());
                 }
             }
-            UpdateState::Failed(_) => {
+            UpdaterState::Installing { message, .. } => {
+                kit::paragraph(ui, message, sans(13.0, Weight::Regular), p.text);
+            }
+            UpdaterState::Completed {
+                restart_required,
+                message,
+                ..
+            } => {
+                kit::paragraph(ui, message, sans(13.0, Weight::Regular), p.text);
+                if *restart_required {
+                    ui.add_space(10.0);
+                    if action_button(ui, p, icons::REFRESH, "Reiniciar ControLAB", true).clicked() {
+                        *action = UpdaterUiAction::Restart;
+                    }
+                }
+            }
+            UpdaterState::Failed {
+                error,
+                fallback_file,
+                release_url,
+                manual_instructions,
+                needs_unknown_sources_permission,
+                ..
+            } => {
+                kit::paragraph(
+                    ui,
+                    &error.user_message_pt_br(),
+                    sans(13.0, Weight::Regular),
+                    p.text,
+                );
+                if let Some(instructions) = manual_instructions {
+                    ui.add_space(6.0);
+                    kit::paragraph(ui, instructions, mono(11.8, Weight::Regular), p.text);
+                } else if let Some(path) = fallback_file {
+                    ui.add_space(6.0);
+                    kit::paragraph(
+                        ui,
+                        &format!("Instalador verificado salvo em: {}", path.display()),
+                        mono(11.8, Weight::Regular),
+                        p.muted,
+                    );
+                }
+                if *needs_unknown_sources_permission {
+                    ui.add_space(8.0);
+                    if action_button(
+                        ui,
+                        p,
+                        icons::GEAR,
+                        "Autorizar fontes externas no Android",
+                        true,
+                    )
+                    .clicked()
+                    {
+                        *action = UpdaterUiAction::OpenAndroidUnknownSources;
+                    }
+                }
+                if matches!(error, controlab_updater::UpdateError::SignatureConflict(_))
+                    && env_info.platform == controlab_updater::Platform::Android
+                {
+                    ui.add_space(8.0);
+                    if secondary_button(ui, p, icons::SAVE, "Exportar backup dos meus dados")
+                        .clicked()
+                    {
+                        *action = UpdaterUiAction::ExportAndroidBackup;
+                    }
+                }
                 ui.add_space(8.0);
                 if link(ui, p, "Acessar Releases no GitHub").clicked() {
-                    *open_url = Some(format!("{REPOSITORY}/releases"));
+                    *open_url = Some(
+                        release_url
+                            .clone()
+                            .unwrap_or_else(|| format!("{REPOSITORY}/releases")),
+                    );
                 }
             }
-            _ => {}
         }
     });
+}
+
+fn render_available_details(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    upd: &AvailableUpdate,
+    policy: &controlab_updater::AuthenticityPolicy,
+    compact: bool,
+    action: &mut UpdaterUiAction,
+    open_url: &mut Option<String>,
+) {
+    if let Some(ref art) = upd.artifact {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            badge(
+                ui,
+                &format!("Pacote: {}", art.format.label()),
+                sans(11.5, Weight::SemiBold),
+                p.text,
+                p.header,
+                p.border,
+            );
+            if art.size > 0 {
+                badge(
+                    ui,
+                    &format!("Tamanho: {}", format_bytes_pt_br(art.size)),
+                    mono(11.5, Weight::SemiBold),
+                    p.text,
+                    p.header,
+                    p.border,
+                );
+            }
+        });
+        ui.add_space(6.0);
+        kit::paragraph(ui, &art.filename, mono(11.8, Weight::Regular), p.muted);
+    } else {
+        kit::paragraph(
+            ui,
+            "Nenhum instalador compatível com esta plataforma/arquitetura foi encontrado nesta release.",
+            sans(12.8, Weight::SemiBold),
+            p.marginal.fg,
+        );
+    }
+
+    ui.add_space(6.0);
+    render_verification_badges(ui, p, &upd.integrity, &upd.signature);
+
+    if let Some(ref warn) = upd.compatibility_warning {
+        ui.add_space(6.0);
+        kit::paragraph(ui, warn, sans(12.5, Weight::SemiBold), p.marginal.fg);
+    }
+
+    if !upd.release_notes.trim().is_empty() {
+        ui.add_space(8.0);
+        kit::frame(p.surface, p.border, 4, 8).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            kit::text(ui, "Notas de lançamento", sans(12.0, Weight::Bold), p.muted);
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical()
+                .id_salt(("release-notes", &upd.version))
+                .max_height(if compact { 110.0 } else { 140.0 })
+                .show(ui, |ui| {
+                    kit::paragraph(
+                        ui,
+                        upd.release_notes.trim(),
+                        sans(12.4, Weight::Regular),
+                        p.text,
+                    );
+                });
+        });
+    }
+
+    if let Some(ref art) = upd.artifact {
+        let can_auto_install = art.sha256.is_some()
+            && policy
+                .authorize_install(
+                    &IntegrityStatus::Verified {
+                        sha256: String::new(),
+                        size: art.size,
+                    },
+                    &upd.signature,
+                )
+                .is_ok();
+        ui.add_space(10.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.spacing_mut().item_spacing.y = 8.0;
+            if action_button(ui, p, icons::EXPORT, "Baixar e Instalar", can_auto_install).clicked()
+            {
+                *action = UpdaterUiAction::RequestDownloadAndInstall(upd.clone());
+            }
+            if secondary_button(ui, p, icons::EXPORT, "Baixar Atualização").clicked() {
+                *action = UpdaterUiAction::Download(upd.clone());
+            }
+        });
+        if !can_auto_install {
+            ui.add_space(6.0);
+            kit::paragraph(
+                ui,
+                "Instalação automática indisponível para esta release (manifesto sem assinatura Ed25519 confiável). Você ainda pode baixar ou abrir a página no GitHub Releases.",
+                sans(12.0, Weight::Regular),
+                p.muted,
+            );
+        }
+    }
+
+    ui.add_space(8.0);
+    if link(ui, p, "Abrir Release no GitHub →").clicked() {
+        *open_url = Some(upd.release_url.clone());
+    }
+}
+
+fn render_verification_badges(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    integrity: &IntegrityStatus,
+    signature: &SignatureStatus,
+) {
+    let (sig_fg, sig_bg, sig_border) = match signature {
+        SignatureStatus::Verified { .. } => (p.stable.fg, p.stable.bg, p.stable.border),
+        SignatureStatus::UnsignedLegacy => (p.muted, p.header, p.border),
+        SignatureStatus::UntrustedKey { .. } | SignatureStatus::Invalid { .. } => {
+            (p.marginal.fg, p.marginal.bg, p.marginal.border)
+        }
+    };
+    let (int_fg, int_bg, int_border) = match integrity {
+        IntegrityStatus::Verified { .. } => (p.stable.fg, p.stable.bg, p.stable.border),
+        IntegrityStatus::Pending | IntegrityStatus::Unavailable => (p.muted, p.header, p.border),
+        IntegrityStatus::Failed { .. } => (p.marginal.fg, p.marginal.bg, p.marginal.border),
+    };
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        badge(
+            ui,
+            &signature.display_pt_br(),
+            sans(11.5, Weight::SemiBold),
+            sig_fg,
+            sig_bg,
+            sig_border,
+        );
+        badge(
+            ui,
+            &integrity.display_pt_br(),
+            sans(11.5, Weight::SemiBold),
+            int_fg,
+            int_bg,
+            int_border,
+        );
+    });
+}
+
+fn progress_bar(ui: &mut egui::Ui, p: &Palette, fraction: f32) {
+    let fraction = fraction.clamp(0.0, 1.0);
+    let width = ui.available_width().max(80.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 10.0), Sense::hover());
+    fill(ui, rect, 5, p.header, Stroke::new(1.0, p.border));
+    if fraction > 0.0 {
+        let filled = Rect::from_min_size(rect.min, vec2(rect.width() * fraction, rect.height()));
+        fill(ui, filled, 5, p.accent, Stroke::NONE);
+    }
 }
 
 fn card(ui: &mut egui::Ui, p: &Palette, add: impl FnOnce(&mut egui::Ui)) {
@@ -707,17 +1214,19 @@ fn action_button(
             Sense::hover()
         },
     );
-    fill(
-        ui,
-        rect,
-        4,
-        if response.hovered() {
-            p.primary_hover
-        } else {
-            p.primary
-        },
-        Stroke::new(1.0, p.accent_border),
-    );
+    let bg = if !enabled {
+        p.primary.gamma_multiply(0.45)
+    } else if response.hovered() {
+        p.primary_hover
+    } else {
+        p.primary
+    };
+    fill(ui, rect, 4, bg, Stroke::new(1.0, p.accent_border));
+    let fg = if enabled {
+        Color32::WHITE
+    } else {
+        Color32::WHITE.gamma_multiply(0.75)
+    };
     icons::paint(
         ui,
         Rect::from_min_size(
@@ -725,14 +1234,18 @@ fn action_button(
             vec2(15.0, 15.0),
         ),
         icon,
-        Color32::WHITE,
+        fg,
     );
     ui.painter().galley(
         pos2(rect.left() + 38.0, rect.center().y - g.size().y / 2.0),
         g,
-        Color32::WHITE,
+        fg,
     );
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
 }
 
 fn secondary_button(
