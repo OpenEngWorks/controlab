@@ -760,6 +760,7 @@ dependencies = [
  "blocklab-core",
  "blocklab-gui",
  "controlab-engine",
+ "controlab-updater",
  "dirs",
  "eframe",
  "egui_plot",

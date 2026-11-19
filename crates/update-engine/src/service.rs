@@ -303,6 +303,8 @@ impl Drop for UpdateService {
         if let Some(handle) = self.worker.take() {
             let _ = handle.join();
         }
+        #[cfg(target_os = "android")]
+        let _ = self.worker.take();
     }
 }
 

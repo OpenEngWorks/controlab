@@ -7,7 +7,33 @@ def nativeAbis = providers.gradleProperty('nativeAbis').getOrElse('arm64-v8a').s
 def repositoryRoot = rootProject.file('../..')
 // The workspace Cargo.toml is the single version source (cargo xtask version).
 def appVersion = (new File(repositoryRoot, 'Cargo.toml').text =~ /(?m)^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"/)[0]
+def majorVersion = appVersion[1].toInteger()
+def minorVersion = appVersion[2].toInteger()
+def patchVersion = appVersion[3].toInteger()
+if (majorVersion > 2000 || minorVersion >= 1000 || patchVersion >= 1000) {
+    throw new GradleException("Versão ${majorVersion}.${minorVersion}.${patchVersion} excede os limites seguros do versionCode Android (major<=2000, minor<1000, patch<1000).")
+}
+// Monotonically increasing and collision-free (> legacy 10100 from v1.1.0).
+def computedVersionCode = majorVersion * 1000000 + minorVersion * 1000 + patchVersion
+
 def releaseKeystore = System.getenv('CONTROLAB_KEYSTORE')
+def releaseKeystorePassword = System.getenv('CONTROLAB_KEYSTORE_PASSWORD')
+def releaseKeyAlias = System.getenv('CONTROLAB_KEY_ALIAS')
+def releaseKeyPassword = System.getenv('CONTROLAB_KEY_PASSWORD')
+def requireReleaseSigning = providers.gradleProperty('requireReleaseSigning').getOrElse('false').toBoolean() ||
+    (System.getenv('CONTROLAB_REQUIRE_RELEASE_SIGNING') ?: '').equalsIgnoreCase('true')
+
+def hasCompleteReleaseSigning = releaseKeystore && new File(releaseKeystore).isFile() &&
+    releaseKeystorePassword && releaseKeyAlias && releaseKeyPassword
+
+if (requireReleaseSigning && !hasCompleteReleaseSigning) {
+    throw new GradleException(
+        "Assinatura de produção obrigatória ausente ou inválida! " +
+        "Configure CONTROLAB_KEYSTORE (arquivo existente), CONTROLAB_KEYSTORE_PASSWORD, " +
+        "CONTROLAB_KEY_ALIAS e CONTROLAB_KEY_PASSWORD antes de gerar um APK de release pública."
+    )
+}
+
 android {
     namespace 'br.com.enthony.controlab'
     compileSdk 36
@@ -15,8 +41,8 @@ android {
         applicationId 'br.com.enthony.lgrstudio'
         minSdk 24
         targetSdk 36
-        versionCode appVersion[1].toInteger() * 10000 + appVersion[2].toInteger() * 100 + appVersion[3].toInteger()
-        versionName "${appVersion[1]}.${appVersion[2]}.${appVersion[3]}"
+        versionCode computedVersionCode
+        versionName "${majorVersion}.${minorVersion}.${patchVersion}"
         ndk { abiFilters.addAll(nativeAbis) }
     }
     compileOptions {
@@ -24,20 +50,21 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     signingConfigs {
-        if (releaseKeystore) {
+        if (hasCompleteReleaseSigning) {
             release {
                 storeFile file(releaseKeystore)
-                storePassword System.getenv('CONTROLAB_KEYSTORE_PASSWORD')
-                keyAlias System.getenv('CONTROLAB_KEY_ALIAS')
-                keyPassword System.getenv('CONTROLAB_KEY_PASSWORD')
+                storePassword releaseKeystorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
             }
         }
     }
     buildTypes {
         release {
             minifyEnabled false
-            // Without a release key the APK is still installable, signed with the debug key.
-            signingConfig releaseKeystore ? signingConfigs.release : signingConfigs.debug
+            // Production releases MUST pass -PrequireReleaseSigning=true; local dev/test builds
+            // without a keystore still fall back to debug signing.
+            signingConfig hasCompleteReleaseSigning ? signingConfigs.release : signingConfigs.debug
         }
     }
     sourceSets {
@@ -50,7 +77,7 @@ android {
     def capitalized = variant.capitalize()
     def compileTask = tasks.register("compileNative${capitalized}", Exec) {
         group = 'build'
-        description = "Build the Rust UI, scientific engine and .m interpreter for ${variant}"
+        description = "Build the Rust UI, scientific engine, updater and .m interpreter for ${variant}"
         workingDir rootProject.projectDir
         def output = layout.buildDirectory.dir("generated/native/${variant}")
         inputs.files(fileTree(new File(repositoryRoot, 'native')) {
@@ -68,6 +95,9 @@ android {
         })
         inputs.property('abis', nativeAbis.join(','))
         inputs.property('variant', variant)
+        inputs.property('testFeed', System.getenv('CONTROLAB_UPDATE_TEST_FEED_URL') ?: '')
+        inputs.property('testPubkey', System.getenv('CONTROLAB_UPDATE_TEST_PUBKEY') ?: '')
+        inputs.property('prodPubkeys', System.getenv('CONTROLAB_UPDATER_PUBLIC_KEYS') ?: '')
         outputs.dir output
         commandLine 'cargo', 'run', '--locked', '--manifest-path',
             new File(repositoryRoot, 'Cargo.toml').absolutePath, '-p', 'xtask', '--',
