@@ -387,10 +387,11 @@ fn valid_version(input: &str) -> Result<&str> {
             .iter()
             .any(|p| p.is_empty() || !p.bytes().all(|c| c.is_ascii_digit()))
     {
-        Err(format!("Versão inválida (esperado X.Y.Z): {input}"))
-    } else {
-        Ok(v)
+        return Err(format!("Versão inválida (esperado X.Y.Z): {input}"));
     }
+    let parsed = controlab_updater::parse_semver(v)?;
+    controlab_updater::android_version_code(&parsed)?;
+    Ok(v)
 }
 fn member_paths(root: &Path, pattern: &str) -> Result<Vec<PathBuf>> {
     let mut paths = vec![root.to_owned()];

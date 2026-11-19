@@ -1,4 +1,7 @@
 #[allow(dead_code)]
+#[path = "../src/release.rs"]
+mod release;
+#[allow(dead_code)]
 #[path = "../src/tools.rs"]
 mod tools;
 use std::{
@@ -549,5 +552,111 @@ fn android_library_replacement_does_not_truncate_a_hardlinked_source() {
     assert_eq!(
         fs::read_to_string(output.join("arm64-v8a/libcontrolab_native.so")).unwrap(),
         "new compiled library"
+    );
+}
+
+#[test]
+fn release_manifest_and_independent_verification_round_trip() {
+    let repo = Temp::new();
+    let keys_dir = Temp::new();
+    let release_dir = Temp::new();
+
+    // Keygen refuses to write inside repository root.
+    assert!(
+        release::run_release_command(
+            &repo.0,
+            "updater-keygen",
+            &[
+                "--output-dir".into(),
+                repo.0.join("keys").to_string_lossy().into()
+            ],
+        )
+        .is_err()
+    );
+
+    // Keygen outside repo succeeds and writes private + public files.
+    release::run_release_command(
+        &repo.0,
+        "updater-keygen",
+        &["--output-dir".into(), keys_dir.0.to_string_lossy().into()],
+    )
+    .unwrap();
+    let priv_file = keys_dir.0.join("updater-ed25519-private.pkcs8.b64");
+    let pub_doc: serde_json::Value =
+        serde_json::from_slice(&fs::read(keys_dir.0.join("updater-ed25519-public.json")).unwrap())
+            .unwrap();
+    let env_spec = pub_doc["env_spec"].as_str().unwrap().to_owned();
+
+    put(
+        &release_dir.0,
+        "ControLAB-v1.2.0-linux-amd64.deb",
+        "deb-bytes",
+    );
+    put(
+        &release_dir.0,
+        "ControLAB-v1.2.0-linux-x86_64.rpm",
+        "rpm-bytes",
+    );
+    put(
+        &release_dir.0,
+        "ControLAB-v1.2.0-linux-x86_64.AppImage",
+        "appimage-bytes",
+    );
+    put(&release_dir.0, "ControLAB-v1.2.0-win-x64.exe", "nsis-bytes");
+    put(&release_dir.0, "ControLAB-v1.2.0-android.apk", "apk-bytes");
+
+    release::run_release_command(
+        &repo.0,
+        "release-manifest",
+        &[
+            "--dir".into(),
+            release_dir.0.to_string_lossy().into(),
+            "--version".into(),
+            "1.2.0".into(),
+            "--tag".into(),
+            "v1.2.0".into(),
+            "--commit".into(),
+            "abcdef123456".into(),
+            "--apk-cert-sha256".into(),
+            "aa".repeat(32),
+            "--sign-key-file".into(),
+            priv_file.to_string_lossy().into(),
+        ],
+    )
+    .unwrap();
+
+    // Independent verification passes with --require-signature.
+    release::run_release_command(
+        &repo.0,
+        "verify-release",
+        &[
+            "--dir".into(),
+            release_dir.0.to_string_lossy().into(),
+            "--public-key".into(),
+            env_spec.clone(),
+            "--require-signature".into(),
+        ],
+    )
+    .unwrap();
+
+    // Tampering with an installer breaks independent verification!
+    put(
+        &release_dir.0,
+        "ControLAB-v1.2.0-android.apk",
+        "tampered-apk",
+    );
+    assert!(
+        release::run_release_command(
+            &repo.0,
+            "verify-release",
+            &[
+                "--dir".into(),
+                release_dir.0.to_string_lossy().into(),
+                "--public-key".into(),
+                env_spec,
+                "--require-signature".into(),
+            ],
+        )
+        .is_err()
     );
 }
