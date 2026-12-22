@@ -1159,3 +1159,124 @@ fn controller_verification_ui_flags_non_compliant_classic_and_approves_refined()
         "UI must display CONFORME banner and not NÃO CONFORME for compliant Q8 refined PI"
     );
 }
+
+#[test]
+fn updater_states_render_cleanly_on_desktop_and_mobile() {
+    use controlab_updater::{
+        Arch, ArtifactFormat, AvailableUpdate, Channel, FailureStage, IntegrityStatus, Platform,
+        SelectedArtifact, SignatureStatus, UpdateError, UpdaterState,
+    };
+
+    let sample_update = AvailableUpdate {
+        version: "1.2.0".into(),
+        tag: "v1.2.0".into(),
+        published_at: "2026-11-20T12:00:00Z".into(),
+        published_date_br: "20/11/2026".into(),
+        release_url: "https://github.com/enthonyaraujo/controLAB/releases/tag/v1.2.0".into(),
+        release_notes: "- Atualizador nativo multiplataforma\n- Verificação SHA-256 + Ed25519".into(),
+        channel: Channel::Stable,
+        artifact: Some(SelectedArtifact {
+            platform: Platform::Linux,
+            arch: Arch::X86_64,
+            format: ArtifactFormat::AppImage,
+            filename: "ControLAB-v1.2.0-linux-x86_64.AppImage".into(),
+            url: "https://github.com/enthonyaraujo/controLAB/releases/download/v1.2.0/ControLAB-v1.2.0-linux-x86_64.AppImage".into(),
+            size: 16_000_000,
+            sha256: Some("a".repeat(64)),
+            android_version_code: None,
+            android_cert_sha256: None,
+            android_application_id: None,
+            authenticode_signed: false,
+            from_manifest: true,
+        }),
+        signature: SignatureStatus::Verified {
+            key_id: "deadbeef01234567".into(),
+        },
+        integrity: IntegrityStatus::Pending,
+        compatibility_warning: None,
+    };
+
+    let states = vec![
+        (UpdaterState::Checking, "Verificando..."),
+        (
+            UpdaterState::UpToDate {
+                current_version: "1.1.0".into(),
+                checked_at_unix: 100,
+            },
+            "versão mais recente",
+        ),
+        (
+            UpdaterState::Available(Box::new(sample_update.clone())),
+            "Baixar e Instalar",
+        ),
+        (
+            UpdaterState::Downloading {
+                update: Box::new(sample_update.clone()),
+                downloaded_bytes: 8_000_000,
+                total_bytes: 16_000_000,
+                speed_bps: 2_000_000,
+                auto_install: false,
+            },
+            "Cancelar",
+        ),
+        (
+            UpdaterState::Verifying {
+                update: Box::new(sample_update.clone()),
+                auto_install: false,
+            },
+            "Verificando integridade",
+        ),
+        (
+            UpdaterState::ReadyToInstall {
+                update: Box::new(sample_update.clone()),
+                file_path: std::path::PathBuf::from("/tmp/ControLAB-v1.2.0.AppImage"),
+                integrity: IntegrityStatus::Verified {
+                    sha256: "a".repeat(64),
+                    size: 16_000_000,
+                },
+                signature: SignatureStatus::Verified {
+                    key_id: "deadbeef01234567".into(),
+                },
+            },
+            "Instalar Atualização",
+        ),
+        (
+            UpdaterState::Completed {
+                version: "1.2.0".into(),
+                restart_required: true,
+                message: "Instalado com sucesso.".into(),
+            },
+            "Reiniciar ControLAB",
+        ),
+        (
+            UpdaterState::Failed {
+                stage: FailureStage::Check,
+                error: UpdateError::RateLimited {
+                    retry_after_secs: Some(120),
+                },
+                retryable: true,
+                fallback_file: None,
+                release_url: Some("https://github.com/enthonyaraujo/controLAB/releases".into()),
+                manual_instructions: None,
+                needs_unknown_sources_permission: false,
+            },
+            "Limite de requisições",
+        ),
+    ];
+
+    for width in [390.0, 1440.0] {
+        let ctx = egui::Context::default();
+        let mut app = fixture(&ctx, false);
+        app.settings = true;
+        for (state, expected_text) in &states {
+            app.updater_state = state.clone();
+            render_sized(&mut app, &ctx, width, 1800.0);
+            let labels = render_sized(&mut app, &ctx, width, 1800.0);
+            assert!(
+                labels.contains(expected_text),
+                "Expected '{expected_text}' at width {width} for state {:?}",
+                state.label()
+            );
+        }
+    }
+}

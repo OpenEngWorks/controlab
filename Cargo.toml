@@ -1,6 +1,6 @@
 [workspace]
-members = ["native", "crates/mscript", "crates/control-engine", "xtask", "crates/blocklab-core", "crates/blocklab-gui"]
-default-members = ["native", "crates/mscript", "crates/control-engine", "xtask", "crates/blocklab-core", "crates/blocklab-gui"]
+members = ["native", "crates/mscript", "crates/control-engine", "crates/update-engine", "xtask", "crates/blocklab-core", "crates/blocklab-gui"]
+default-members = ["native", "crates/mscript", "crates/control-engine", "crates/update-engine", "xtask", "crates/blocklab-core", "crates/blocklab-gui"]
 resolver = "3"
 
 # `cargo xtask version` updates this version, shared by every crate.

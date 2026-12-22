@@ -10,12 +10,14 @@ use jni::{
 };
 
 pub mod insets;
+pub mod updater;
 
 struct Bridge {
     vm: JavaVM,
     // Application survives Activity recreation, and does not retain an obsolete window.
     application: Global<JObject<'static>>,
     files_dir: PathBuf,
+    cache_dir: PathBuf,
 }
 
 static BRIDGE: OnceLock<Bridge> = OnceLock::new();
@@ -26,7 +28,7 @@ fn initialize(app: &AndroidApp) -> Result<(), String> {
     }
     // AndroidApp owns these JNI handles for the lifetime of this entry point.
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
-    let (application, files_dir) = vm
+    let (application, files_dir, cache_dir) = vm
         .attach_current_thread(|env| -> jni::errors::Result<_> {
             let raw_activity = app.activity_as_ptr() as jni::sys::jobject;
             // Borrow android-activity's global reference; never delete its handle.
@@ -56,13 +58,35 @@ fn initialize(app: &AndroidApp) -> Result<(), String> {
                 )?
                 .l()?;
             let path = env.cast_local::<JString>(path)?.try_to_string(env)?;
-            Ok((env.new_global_ref(application)?, PathBuf::from(path)))
+            let cache_obj = env
+                .call_method(
+                    &application,
+                    jni_str!("getCacheDir"),
+                    jni_sig!("()Ljava/io/File;"),
+                    &[],
+                )?
+                .l()?;
+            let cache_path = env
+                .call_method(
+                    &cache_obj,
+                    jni_str!("getAbsolutePath"),
+                    jni_sig!("()Ljava/lang/String;"),
+                    &[],
+                )?
+                .l()?;
+            let cache_path = env.cast_local::<JString>(cache_path)?.try_to_string(env)?;
+            Ok((
+                env.new_global_ref(application)?,
+                PathBuf::from(path),
+                PathBuf::from(cache_path),
+            ))
         })
         .map_err(|error| format!("Inicialização JNI: {error}"))?;
     let _ = BRIDGE.set(Bridge {
         vm,
         application,
         files_dir,
+        cache_dir,
     });
     Ok(())
 }
@@ -70,6 +94,13 @@ fn initialize(app: &AndroidApp) -> Result<(), String> {
 /// Persistent private storage, scoped to the app rather than the process environment.
 pub fn config_dir() -> Option<PathBuf> {
     BRIDGE.get().map(|bridge| bridge.files_dir.join("config"))
+}
+
+/// Private cache directory used for downloaded update APKs.
+pub fn cache_dir() -> Option<PathBuf> {
+    BRIDGE
+        .get()
+        .map(|bridge| bridge.cache_dir.join("controlab-updates"))
 }
 
 /// Default script directory survives cache cleanup and requires no broad storage permission.

@@ -4,11 +4,16 @@
 ;   ICON        application .ico
 ;   LICENSE     license text shown by the installer
 ;   OUTFILE     installer path
+;
+; Native updater integration flags (all optional, standard UAC preserved):
+;   /WAITPID=<pid>  wait up to 15 seconds for the previous ControLAB process to exit
+;   /RELAUNCH       automatically launch ControLAB after installation completes (even with /S)
 Unicode true
 SetCompressor /SOLID lzma
 ManifestDPIAware true
 
 !include "MUI2.nsh"
+!include "FileFunc.nsh"
 
 !define APP_NAME "ControLAB"
 !define APP_EXE "controlab.exe"
@@ -46,10 +51,38 @@ VIAddVersionKey /LANG=0 "LegalCopyright" "MIT License"
 !insertmacro MUI_LANGUAGE "PortugueseBR"
 !insertmacro MUI_LANGUAGE "English"
 
+Var WaitPid
+Var ShouldRelaunch
+
+Function .onInit
+  StrCpy $WaitPid ""
+  StrCpy $ShouldRelaunch "0"
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/WAITPID=" $WaitPid
+  ClearErrors
+  ${GetOptions} $R0 "/RELAUNCH" $R1
+  IfErrors +2 0
+    StrCpy $ShouldRelaunch "1"
+FunctionEnd
+
+Function WaitForPreviousInstance
+  StrCmp $WaitPid "" done
+  ; Wait up to 15 seconds (30 * 500ms) for the previous process PID to exit cleanly.
+  ; SYNCHRONIZE (0x00100000) handle allows WaitForSingleObject without elevating privileges.
+  System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i $WaitPid) p .r0'
+  IntCmp $0 0 done
+  System::Call 'kernel32::WaitForSingleObject(p r0, i 15000) i .r1'
+  System::Call 'kernel32::CloseHandle(p r0)'
+done:
+FunctionEnd
+
 Section "ControLAB" SecMain
   SectionIn RO
   SetShellVarContext current
+  Call WaitForPreviousInstance
   ; Replace the previous engine so files removed between versions do not linger.
+  ; User preferences in %APPDATA%\controlab-native and user scripts are untouched.
   RMDir /r "$INSTDIR\engine"
   SetOutPath "$INSTDIR"
   File /r "${SOURCE_DIR}\*"
@@ -62,7 +95,7 @@ Section "ControLAB" SecMain
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${APP_NAME}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "${PUBLISHER}"
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "URLInfoAbout" "https://github.com/enthonyaraujo/controlab"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "URLInfoAbout" "https://github.com/enthonyaraujo/controLAB"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\controlab.ico"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
@@ -72,6 +105,15 @@ Section "ControLAB" SecMain
   SectionGetSize ${SecMain} $0
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" $0
 SectionEnd
+
+Function .onInstSuccess
+  ; In silent update mode (/S /RELAUNCH), relaunch ControLAB automatically.
+  ; In interactive mode, MUI_FINISHPAGE_RUN lets the user launch from the finish page.
+  IfSilent 0 done
+  StrCmp $ShouldRelaunch "1" 0 done
+  Exec '"$INSTDIR\${APP_EXE}"'
+done:
+FunctionEnd
 
 Section "Uninstall"
   SetShellVarContext current

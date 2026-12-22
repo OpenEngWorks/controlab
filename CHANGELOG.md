@@ -3,6 +3,27 @@
 Todas as mudanças relevantes e lançamentos da suíte ControLAB são documentados neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e este projeto segue [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [Unreleased]
+
+### Added
+
+- Sistema nativo multiplataforma de atualizações seguras em `crates/update-engine` (`controlab-updater`, 100% Rust sem `unsafe`): comparação completa SemVer 2.0.0, filtro de canal estável, detecção de plataforma/arquitetura/formato (DEB, RPM, AppImage, NSIS e APK), cliente GitHub Releases com ETag/cache, tratamento de erros HTTP/rede/TLS/limite de taxa e validação de redirecionamentos.
+- Manifesto de atualização versionado (`updates.json`), arquivo `SHA256SUMS.txt` e assinatura criptográfica destacada Ed25519 (`updates.json.sig`) com verificação por chave pública embarcada e bloqueio de instalação automática para releases legadas ou não assinadas.
+- Download assíncrono em streaming com progresso, cancelamento, SHA-256 incremental e limpeza segura de arquivos temporários, além de instaladores nativos para Linux (DEB/RPM via `pkexec` sem shell + auxiliar nativo `--apply-appimage-update` com backup/rollback), Windows (NSIS com `/WAITPID` e `/RELAUNCH` preservando UAC) e Android (`PackageInstaller.Session` + `UpdateInstallReceiver` via JNI + exportação de backup de dados privados).
+- Seção aprimorada **Atualizações do Aplicativo** em **Configurações & Sobre** (desktop e layout compacto Android) com notas de lançamento, progresso, cancelamento, badges de integridade/assinatura, confirmação explícita antes de instalar, verificação automática configurável e reinicialização.
+- Comandos `cargo xtask updater-keygen`, `release-manifest` e `verify-release`, além de suíte determinística de testes com servidor HTTP local (`crates/update-engine/tests/updater_suite.rs`) e testes headless de UI (`native/src/ui_tests.rs`).
+- Documentação completa em `docs/updater/` (`README.md`, `architecture.md`, `security.md`, `android-signing.md`, `release-process.md`, `platform-compatibility.md`, `validation-report.md`).
+
+### Changed
+
+- Workflow `.github/workflows/build-all.yml` endurecido com validação de tag SemVer, bloqueio contra sobrescrita de releases publicadas, exigência de keystore de produção Android em tags com auditoria `aapt2`/`apksigner`, geração e verificação independente de `SHA256SUMS.txt` + `updates.json` + `updates.json.sig`, atestação de proveniência SLSA, criação de release em rascunho (`draft: true`) e publicação mediante aprovação manual.
+- Fórmula do `versionCode` Android atualizada em `native/android/app/build.gradle` para `major * 1_000_000 + minor * 1_000 + patch` (monotônica e livre de colisões).
+
+### Fixed
+
+- Corrigida a ausência das permissões `android.permission.INTERNET` e `android.permission.REQUEST_INSTALL_PACKAGES` no manifesto Android (`native/android/app/src/main/AndroidManifest.xml`), validada no manifesto mesclado do APK final e em comunicação HTTPS real no Android 14.
+- Substituído o parser numérico simplificado de versões na interface por comparação SemVer 2.0.0 completa.
+
 ## [1.1.0] - 2026-11-19
 
 Integração da validação científica, numérica, funcional, visual e de desempenho do motor nativo em Rust e da síntese de controladores orientada por restrições ([PR #1](https://github.com/enthonyaraujo/controLAB/pull/1)).

@@ -1,5 +1,6 @@
 //! Migration tools. Commands never report incomplete semantic/visual parity as a pass.
 use serde_json::{Value, json};
+mod release;
 mod tools;
 mod visual;
 use std::{
@@ -372,7 +373,23 @@ fn parity(args: &[String]) -> Result<bool, String> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
-    let result=match args.first().map(String::as_str){Some("parity")=>parity(&args[1..]),Some("package"|"installers"|"version"|"validate-bundle"|"check-sources"|"android")=>tools::run(&args).map(|()|true),_=>Err("Uso: cargo xtask parity [--module nome] [--case id] [--section details]\n     cargo xtask version".into())};
+    let result = match args.first().map(String::as_str) {
+        Some("parity") => parity(&args[1..]),
+        Some("package" | "installers" | "version" | "validate-bundle" | "check-sources" | "android") => {
+            tools::run(&args).map(|()| true)
+        }
+        Some(cmd @ ("updater-keygen" | "release-manifest" | "verify-release")) => {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .ok_or_else(|| "Raiz do workspace ausente".to_owned());
+            root.and_then(|r| release::run_release_command(r, cmd, &args[1..]))
+                .map(|()| true)
+        }
+        _ => Err(
+            "Uso: cargo xtask parity [--module nome] [--case id] [--section details]\n     cargo xtask version [X.Y.Z]\n     cargo xtask updater-keygen | release-manifest | verify-release"
+                .into(),
+        ),
+    };
     match result {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,

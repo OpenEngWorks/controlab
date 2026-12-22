@@ -1,6 +1,22 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
+    match controlab_updater::installer::linux::parse_appimage_swap_args(&args) {
+        Ok(Some(swap_request)) => {
+            if let Err(error) =
+                controlab_updater::installer::linux::execute_appimage_swap(&swap_request)
+            {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        Ok(None) => {}
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+    }
     if let Some(index) = args.iter().position(|a| a == "--export-diagram") {
         let result = (|| -> Result<(), String> {
             let input = args

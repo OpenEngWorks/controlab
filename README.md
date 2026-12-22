@@ -24,6 +24,7 @@ Software para análise, simulação e projeto de **Sistemas de Controle**, desen
 - **Diagrama de Blocos:** Edição visual e redução de diagramas de blocos.
 - **Studio `.m`:** Interpretador e editor de scripts integrado (`mscript`).
 - **Exportação & Visualização:** Gráficos interativos, renderização de fórmulas e exportação para PNG/SVG.
+- **Atualizações Nativas Seguras:** Consulta via GitHub Releases (SemVer + ETag), verificação de integridade SHA-256 e assinatura digital Ed25519 (`updates.json` + `updates.json.sig`), download com progresso/cancelamento e instalação nativa em Linux (DEB, RPM e AppImage), Windows (NSIS) e Android (`PackageInstaller`). Consulte [`docs/updater/README.md`](docs/updater/README.md).
 
 ## Validação Científica e Numérica
 

@@ -102,7 +102,11 @@ pub struct Recent {
     timestamp: u64,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Default)]
+fn default_auto_check_updates() -> bool {
+    true
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Preferences {
     /// Legacy flag from the first native preferences file.
@@ -112,6 +116,25 @@ struct Preferences {
     scale: u32,
     folder: String,
     recents: Vec<Recent>,
+    #[serde(default = "default_auto_check_updates")]
+    auto_check_updates: bool,
+    last_update_check_unix: u64,
+    update_etag: Option<String>,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            light: false,
+            theme: String::new(),
+            scale: 0,
+            folder: String::new(),
+            recents: Vec::new(),
+            auto_check_updates: true,
+            last_update_check_unix: 0,
+            update_etag: None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -197,6 +220,18 @@ enum ToastKind {
     Info,
 }
 
+/// Pending user confirmation before launching an in-app update download/install.
+#[derive(Clone)]
+pub(crate) enum PendingUpdateInstall {
+    DownloadAndInstall(controlab_updater::AvailableUpdate),
+    InstallReady {
+        update: controlab_updater::AvailableUpdate,
+        file_path: std::path::PathBuf,
+        integrity: controlab_updater::IntegrityStatus,
+        signature: controlab_updater::SignatureStatus,
+    },
+}
+
 /// Result of an OS file dialog running on a helper thread.
 #[cfg_attr(target_os = "android", allow(dead_code))]
 enum Picked {
@@ -247,7 +282,13 @@ pub struct Controlab {
     show_files: bool,
     show_vars: bool,
     started: f64,
-    update: Option<overlays::UpdateState>,
+    updater: Option<controlab_updater::UpdateService>,
+    updater_env: controlab_updater::EnvironmentInfo,
+    updater_channel: controlab_updater::Channel,
+    updater_state: controlab_updater::UpdaterState,
+    updater_cache: controlab_updater::UpdateCheckCache,
+    updater_policy: controlab_updater::AuthenticityPolicy,
+    pending_update_install: Option<PendingUpdateInstall>,
     confirm: Option<(String, String)>,
     #[cfg_attr(target_os = "android", allow(dead_code))]
     screenshot_requested: bool,
@@ -311,6 +352,10 @@ impl Controlab {
             "state",
             json!({"action":"script_request","operation":"state"}),
         );
+        let screenshot_mode = std::env::var_os("CONTROLAB_SCREENSHOT").is_some();
+        if !screenshot_mode {
+            app.start_updater(&cc.egui_ctx);
+        }
         #[cfg(not(target_os = "android"))]
         if std::env::var_os("CONTROLAB_SCREENSHOT").is_some() {
             if let Ok(theme) = std::env::var("CONTROLAB_SCREENSHOT_THEME") {
@@ -371,6 +416,18 @@ impl Controlab {
             .iter()
             .map(|(id, m)| (id.clone(), Analysis::new(m)))
             .collect();
+        let updater_env = controlab_updater::detect_environment();
+        let check_cfg = controlab_updater::CheckConfig::production(
+            env!("CARGO_PKG_VERSION"),
+            updater_env.clone(),
+        );
+        let updater_channel = check_cfg.channel;
+        let updater_policy = check_cfg.authenticity;
+        let updater_cache = controlab_updater::UpdateCheckCache {
+            etag: prefs.update_etag.clone(),
+            checked_at_unix: prefs.last_update_check_unix,
+            last_result: None,
+        };
         Self {
             block_editor: None,
             block_open: std::env::args().any(|a| a == "--diagram"),
@@ -414,7 +471,13 @@ impl Controlab {
             show_files: false,
             show_vars: false,
             started: 0.0,
-            update: None,
+            updater: None,
+            updater_env,
+            updater_channel,
+            updater_state: controlab_updater::UpdaterState::Idle,
+            updater_cache,
+            updater_policy,
+            pending_update_install: None,
             confirm: None,
             screenshot_requested: false,
             quit_confirm: false,
@@ -424,6 +487,154 @@ impl Controlab {
             insets: Default::default(),
             zoom: 1.0,
             examples_banner: true,
+        }
+    }
+
+    fn start_updater(&mut self, ctx: &egui::Context) {
+        #[cfg(target_os = "android")]
+        let (env, cache_dir, android_bridge) = (
+            android::updater::detect_android_environment(),
+            android::cache_dir(),
+            Some(android::updater::JniAndroidUpdaterBridge::shared()),
+        );
+        #[cfg(not(target_os = "android"))]
+        let (env, cache_dir, android_bridge) =
+            (controlab_updater::detect_environment(), None, None);
+
+        let wake_ctx = ctx.clone();
+        let service_cfg = controlab_updater::ServiceConfig::production(
+            env!("CARGO_PKG_VERSION"),
+            env.clone(),
+            cache_dir,
+            android_bridge,
+            Some(Arc::new(move || wake_ctx.request_repaint())),
+        );
+        self.updater_env = env;
+        self.updater_channel = service_cfg.check.channel;
+        self.updater_policy = service_cfg.check.authenticity.clone();
+        let service = controlab_updater::UpdateService::start(service_cfg);
+
+        let now = controlab_updater::now_unix_secs();
+        if controlab_updater::should_auto_check(
+            self.prefs.auto_check_updates,
+            self.prefs.last_update_check_unix,
+            now,
+        ) {
+            service.check(Some(self.updater_cache.clone()));
+        }
+        self.updater = Some(service);
+    }
+
+    pub(crate) fn trigger_update_check(&mut self) {
+        if let Some(ref updater) = self.updater {
+            updater.check(Some(self.updater_cache.clone()));
+        } else {
+            self.updater_state = controlab_updater::UpdaterState::Checking;
+        }
+    }
+
+    pub(crate) fn trigger_update_download(
+        &mut self,
+        update: controlab_updater::AvailableUpdate,
+        auto_install: bool,
+    ) {
+        if let Some(ref updater) = self.updater {
+            updater.download(update, auto_install);
+        }
+    }
+
+    pub(crate) fn trigger_update_install(
+        &mut self,
+        update: controlab_updater::AvailableUpdate,
+        file_path: std::path::PathBuf,
+        integrity: controlab_updater::IntegrityStatus,
+        signature: controlab_updater::SignatureStatus,
+    ) {
+        self.save_preferences();
+        if let Some(ref updater) = self.updater {
+            updater.install(update, file_path, integrity, signature);
+        }
+    }
+
+    pub(crate) fn cancel_update(&mut self) {
+        if let Some(ref updater) = self.updater {
+            updater.cancel();
+        }
+    }
+
+    pub(crate) fn has_unsaved_work(&self) -> bool {
+        self.documents.iter().any(Document::dirty)
+            || self
+                .block_editor
+                .as_ref()
+                .is_some_and(blocklab_gui::app::App::is_dirty)
+    }
+
+    pub(crate) fn request_restart(&mut self, ctx: &egui::Context) {
+        self.save_preferences();
+        #[cfg(not(target_os = "android"))]
+        {
+            let target = self
+                .updater_env
+                .appimage_path
+                .clone()
+                .or_else(|| std::env::current_exe().ok());
+            if let Some(exe) = target {
+                if let Err(err) = std::process::Command::new(&exe).spawn() {
+                    self.toast(
+                        format!("Não foi possível reiniciar automaticamente: {err}"),
+                        ToastKind::Error,
+                    );
+                    return;
+                }
+                self.allow_close = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+        #[cfg(target_os = "android")]
+        {
+            let _ = ctx;
+            self.toast(
+                "Feche e abra o ControLAB pelo launcher do Android para carregar a nova versão.",
+                ToastKind::Info,
+            );
+        }
+    }
+
+    fn poll_updater(&mut self, ctx: &egui::Context) {
+        let events = match &self.updater {
+            Some(updater) => updater.poll(),
+            None => return,
+        };
+        for event in events {
+            match event {
+                controlab_updater::UpdateEvent::StateChanged(next) => {
+                    if let controlab_updater::UpdaterState::Available(ref upd) = next
+                        && !self.settings
+                    {
+                        self.toast(
+                            format!(
+                                "Nova versão do ControLAB disponível: v{} (abra Configurações).",
+                                upd.version
+                            ),
+                            ToastKind::Info,
+                        );
+                    }
+                    self.updater_state = next;
+                }
+                controlab_updater::UpdateEvent::CacheUpdated(cache) => {
+                    self.prefs.last_update_check_unix = cache.checked_at_unix;
+                    self.prefs.update_etag = cache.etag.clone();
+                    self.updater_cache = *cache;
+                    self.save_preferences();
+                }
+                controlab_updater::UpdateEvent::RequestAppExit { message } => {
+                    self.save_preferences();
+                    self.toast(message, ToastKind::Info);
+                    self.allow_close = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
         }
     }
 
@@ -642,7 +853,6 @@ impl Controlab {
 
     fn finish_script(&mut self, tag: &str, reply: Value, success: bool, error: String) {
         match tag {
-            "updates" => self.update = Some(overlays::UpdateState::from_reply(&reply)),
             "state" => {
                 if reply["workspace"].is_array() {
                     self.workspace = reply["workspace"].clone();
@@ -1261,6 +1471,7 @@ impl eframe::App for Controlab {
             }
         }
         self.poll(&ctx);
+        self.poll_updater(&ctx);
         self.apply_picked();
         self.now = ctx.input(|i| i.time);
         self.schedule_previews();
@@ -1376,7 +1587,10 @@ impl eframe::App for Controlab {
         if let Some(payload) = self.formulas.next_request() {
             self.send("formulas", payload);
         }
-        if self.toast.is_some() || self.analyses.values().any(|a| a.preview.due.is_some()) {
+        if self.toast.is_some()
+            || self.updater_state.is_busy()
+            || self.analyses.values().any(|a| a.preview.due.is_some())
+        {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         if ctx.input(|i| i.viewport().close_requested())

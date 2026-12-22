@@ -17,7 +17,7 @@ pub(super) fn attach(app: &AndroidApp) {
 }
 
 /// Runs `f` with the current Activity, borrowing android-activity's global reference.
-fn with_activity<T>(
+pub(super) fn with_activity<T>(
     what: &str,
     f: impl FnOnce(&mut Env, &JObject, i32) -> jni::errors::Result<T>,
 ) -> Option<T> {

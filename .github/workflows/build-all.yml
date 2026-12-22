@@ -21,14 +21,51 @@ defaults:
 
 jobs:
   # =========================================================================
+  # 0. VALIDAÇÃO DE TAG E PRÉ-CONDIÇÕES DE RELEASE
+  # =========================================================================
+  validate-release:
+    name: Validar Tag & Versionamento
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Validar formato SemVer da tag (vX.Y.Z) e limites Android versionCode
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "::error::Tag inválida para release estável: '$GITHUB_REF_NAME' (esperado vX.Y.Z)."
+            exit 1
+          fi
+          MAJOR="${BASH_REMATCH[1]}"
+          MINOR="${BASH_REMATCH[2]}"
+          PATCH="${BASH_REMATCH[3]}"
+          if (( MAJOR > 2000 || MINOR >= 1000 || PATCH >= 1000 )); then
+            echo "::error::Tag $GITHUB_REF_NAME excede os limites seguros do versionCode Android."
+            exit 1
+          fi
+          echo "Tag validada: $GITHUB_REF_NAME"
+
+      - name: Impedir sobrescrita silenciosa de release já publicada
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" --jq '.draft' 2>/dev/null | grep -qx 'false'; then
+            echo "::error::A release pública ${GITHUB_REF_NAME} já existe. Não sobrescreva uma release publicada; crie uma nova tag SemVer."
+            exit 1
+          fi
+
+  # =========================================================================
   # 1. LINUX (.deb, .rpm, .AppImage)
   # =========================================================================
   linux:
     name: Linux (deb, rpm, AppImage)
+    needs: [validate-release]
+    if: ${{ always() && (needs.validate-release.result == 'success' || needs.validate-release.result == 'skipped') }}
     # The packages require the glibc of this image (2.39) or newer.
     runs-on: ubuntu-24.04
     env:
       CONTROLAB_SCIENTIFIC_BACKEND: rust
+      CONTROLAB_UPDATER_PUBLIC_KEYS: ${{ vars.CONTROLAB_UPDATER_PUBLIC_KEYS }}
     steps:
       - uses: actions/checkout@v5
 
@@ -111,9 +148,12 @@ jobs:
   # =========================================================================
   windows:
     name: Windows (instalador NSIS)
+    needs: [validate-release]
+    if: ${{ always() && (needs.validate-release.result == 'success' || needs.validate-release.result == 'skipped') }}
     runs-on: windows-latest
     env:
       CONTROLAB_SCIENTIFIC_BACKEND: rust
+      CONTROLAB_UPDATER_PUBLIC_KEYS: ${{ vars.CONTROLAB_UPDATER_PUBLIC_KEYS }}
     steps:
       - uses: actions/checkout@v5
 
@@ -164,11 +204,15 @@ jobs:
           if-no-files-found: error
 
   # =========================================================================
-  # 3. ANDROID (.apk: interface e engine científica Rust)
+  # 3. ANDROID (.apk: interface, atualizador e engine científica Rust)
   # =========================================================================
   android:
     name: Android (APK)
+    needs: [validate-release]
+    if: ${{ always() && (needs.validate-release.result == 'success' || needs.validate-release.result == 'skipped') }}
     runs-on: ubuntu-24.04
+    env:
+      CONTROLAB_UPDATER_PUBLIC_KEYS: ${{ vars.CONTROLAB_UPDATER_PUBLIC_KEYS }}
     steps:
       - uses: actions/checkout@v5
 
@@ -194,64 +238,202 @@ jobs:
           # cargo xtask android uses this target directory for cross-compilation.
           workspaces: . -> build/native-android
 
-      - name: Chave de assinatura (opcional)
+      - name: Configurar e validar chave de assinatura Android
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          IS_TAG_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
         run: |
-          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "::warning::Secret ANDROID_KEYSTORE_BASE64 ausente: APK assinado com a chave debug do runner."
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            if [ "$IS_TAG_RELEASE" = "true" ]; then
+              echo "::error::Secrets de assinatura Android de produção ausentes (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD). Releases públicas não podem ser assinadas com chave debug descartável."
+              exit 1
+            fi
+            echo "::warning::Secrets de assinatura Android ausentes: build de desenvolvimento assinado com chave debug (não publicado como release)."
             exit 0
           fi
           echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          chmod 600 "$RUNNER_TEMP/release.jks"
           {
             echo "CONTROLAB_KEYSTORE=$RUNNER_TEMP/release.jks"
             echo "CONTROLAB_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
             echo "CONTROLAB_KEY_ALIAS=$ANDROID_KEY_ALIAS"
             echo "CONTROLAB_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
           } >> "$GITHUB_ENV"
+          if [ "$IS_TAG_RELEASE" = "true" ]; then
+            echo "CONTROLAB_REQUIRE_RELEASE_SIGNING=true" >> "$GITHUB_ENV"
+          fi
 
       - name: Compilar APK Android
+        env:
+          IS_TAG_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
         run: |
           chmod +x native/android/gradlew
+          EXTRA_ARGS=()
+          if [ "$IS_TAG_RELEASE" = "true" ]; then
+            EXTRA_ARGS+=("-PrequireReleaseSigning=true")
+          fi
           native/android/gradlew --project-dir native/android --no-daemon :app:assembleRelease \
-            -PnativeAbis=arm64-v8a
+            -PnativeAbis=arm64-v8a "${EXTRA_ARGS[@]}"
 
-      - name: Renomear APK para distribuição
+      - name: Validar manifesto final e assinatura com aapt2 e apksigner
+        env:
+          IS_TAG_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
         run: |
           VERSION="$(cargo xtask version)"
           mkdir -p release
-          cp native/android/app/build/outputs/apk/release/app-release.apk "release/ControLAB-v${VERSION}-android.apk"
+          APK_PATH="release/ControLAB-v${VERSION}-android.apk"
+          cp native/android/app/build/outputs/apk/release/app-release.apk "$APK_PATH"
+
+          BUILD_TOOLS_DIR="$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n1)"
+          AAPT2="${BUILD_TOOLS_DIR}/aapt2"
+          APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
+
+          echo "=== Permissões no manifesto mesclado ==="
+          PERMS="$("$AAPT2" dump permissions "$APK_PATH")"
+          echo "$PERMS"
+          grep -q "android.permission.INTERNET" <<< "$PERMS"
+          grep -q "android.permission.REQUEST_INSTALL_PACKAGES" <<< "$PERMS"
+
+          echo "=== Verificação apksigner ==="
+          SIGN_OUT="$("$APKSIGNER" verify --verbose --print-certs "$APK_PATH")"
+          echo "$SIGN_OUT"
+          if [ "$IS_TAG_RELEASE" = "true" ] && grep -qi "CN=Android Debug" <<< "$SIGN_OUT"; then
+            echo "::error::APK de release assinado com chave Android Debug! Publicação bloqueada."
+            exit 1
+          fi
+          # Different signing schemes can report the same certificate more than once.
+          CERT_SHA256="$(awk '/^(Signer #1|V[0-9]+ Signer:) certificate SHA-256 digest: / {print tolower($NF)}' <<< "$SIGN_OUT" | sort -u)"
+          if [[ ! "$CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::O apksigner não informou um único SHA-256 válido para o certificado do APK."
+            exit 1
+          fi
+          echo "Fingerprint público SHA-256 do certificado Android: $CERT_SHA256"
+          printf '%s\n' "$CERT_SHA256" > release/android-cert-sha256.txt
 
       - uses: actions/upload-artifact@v4
         with:
           name: ControLAB-Android-APK
-          path: release/*.apk
+          path: |
+            release/*.apk
+            release/android-cert-sha256.txt
           if-no-files-found: error
 
   # =========================================================================
-  # 4. RELEASE NO GITHUB (TAGS v*)
+  # 4. PREPARAR RELEASE EM RASCUNHO COM MANIFESTO ASSINADO E VERIFICAÇÃO
   # =========================================================================
-  publish-release:
-    name: Publicar GitHub Release
-    needs: [linux, windows, android]
+  prepare-draft-release:
+    name: Preparar Draft Release & Manifesto Assinado
+    needs: [validate-release, linux, windows, android]
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    environment: release
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
+      - uses: actions/checkout@v5
+
+      - name: Rust stable
+        run: |
+          rustup update stable
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+
       - uses: actions/download-artifact@v4
         with:
           path: release
           merge-multiple: true
 
-      - run: ls -lh release
+      - name: Validar configuração da chave Ed25519 do atualizador
+        env:
+          UPDATER_ED25519_PRIVATE_KEY: ${{ secrets.UPDATER_ED25519_PRIVATE_KEY }}
+          CONTROLAB_UPDATER_PUBLIC_KEYS: ${{ vars.CONTROLAB_UPDATER_PUBLIC_KEYS }}
+        run: |
+          if [ -z "$UPDATER_ED25519_PRIVATE_KEY" ] || [ -z "$CONTROLAB_UPDATER_PUBLIC_KEYS" ]; then
+            echo "::error::Configure o secret UPDATER_ED25519_PRIVATE_KEY (environment 'release') e a variável CONTROLAB_UPDATER_PUBLIC_KEYS antes de gerar uma release oficial."
+            exit 1
+          fi
 
-      - uses: softprops/action-gh-release@v2
+      - name: Gerar SHA256SUMS.txt, updates.json e assinatura Ed25519 (updates.json.sig)
+        env:
+          UPDATER_ED25519_PRIVATE_KEY: ${{ secrets.UPDATER_ED25519_PRIVATE_KEY }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          APK_CERT_SHA256="$(tr -d '[:space:]' < release/android-cert-sha256.txt)"
+          rm -f release/android-cert-sha256.txt
+
+          cargo run --locked --release -p xtask -- release-manifest \
+            --dir release \
+            --version "$VERSION" \
+            --tag "$GITHUB_REF_NAME" \
+            --commit "$GITHUB_SHA" \
+            --channel stable \
+            --published-at "$PUBLISHED_AT" \
+            --android-abis arm64-v8a \
+            --apk-cert-sha256 "$APK_CERT_SHA256" \
+            --sign-key-env UPDATER_ED25519_PRIVATE_KEY
+
+      - name: Verificação independente dos artefatos, checksums e assinatura Ed25519
+        env:
+          CONTROLAB_UPDATER_PUBLIC_KEYS: ${{ vars.CONTROLAB_UPDATER_PUBLIC_KEYS }}
+        run: |
+          cargo run --locked --release -p xtask -- verify-release \
+            --dir release \
+            --public-key "$CONTROLAB_UPDATER_PUBLIC_KEYS" \
+            --require-signature
+          ls -lh release
+
+      - name: Gerar atestação de proveniência (SLSA / GitHub Attestations)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release/*.deb
+            release/*.rpm
+            release/*.AppImage
+            release/*.exe
+            release/*.apk
+            release/SHA256SUMS.txt
+            release/updates.json
+            release/updates.json.sig
+
+      - name: Criar ou atualizar GitHub Release em modo rascunho (draft)
+        uses: softprops/action-gh-release@v2
         with:
           name: ${{ github.ref_name }}
           tag_name: ${{ github.ref_name }}
-          files: release/*
+          draft: true
+          prerelease: false
+          files: |
+            release/*.deb
+            release/*.rpm
+            release/*.AppImage
+            release/*.exe
+            release/*.apk
+            release/SHA256SUMS.txt
+            release/updates.json
+            release/updates.json.sig
           generate_release_notes: true
+
+  # =========================================================================
+  # 5. PUBLICAÇÃO FINAL APÓS APROVAÇÃO MANUAL DO MANTENEDOR
+  # =========================================================================
+  publish-release:
+    name: Publicar Release (Aprovação Manual)
+    needs: [prepare-draft-release]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    environment: release-approval
+    permissions:
+      contents: write
+    steps:
+      - name: Promover rascunho validado para release pública
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
