@@ -78,10 +78,11 @@ fn catalogue_matches_python_bridge() {
     assert_eq!(routh::presets(), reference["output"]);
 }
 #[test]
-fn zero_gain_preserves_zero_transfer_endpoint() {
+fn zero_gain_preserves_characteristic_poles() {
     let r = routh::evaluate_k(&json!({"expr":"s^3+3*s^2+2*s+K","k_val":0.})).unwrap();
-    assert_eq!(r["roots"], json!([]));
-    assert_eq!(r["verdict"], "Estável");
+    assert_eq!(r["roots"].as_array().unwrap().len(), 3);
+    assert_eq!(r["jw_count"], 1);
+    assert_eq!(r["verdict"], "Marginalmente Estável");
 }
 #[test]
 fn decimal_coefficients_preserve_float_latex_domain() {
@@ -116,4 +117,23 @@ fn decimal_gain_expressions_preserve_float_terms() {
         "1.0 - 0.333333333333333 K"
     );
     assert_eq!(r["k_range"]["critical_k"][0]["k_latex"], "3.0");
+}
+
+#[test]
+fn imaginary_axis_multiplicity_and_small_positive_poles() {
+    for (expr, expected) in [
+        ("s^2", "Instável"),
+        ("(s^2+1)^2", "Instável"),
+        ("s*(s+1)", "Marginalmente Estável"),
+        ("s^2+1", "Marginalmente Estável"),
+    ] {
+        let r = routh::analyze(&json!({"expr":expr})).unwrap();
+        assert_eq!(r["verdict"], expected, "{expr}");
+        let at_zero = routh::evaluate_k(&json!({"expr":format!("{expr}+K"),"k_val":0.})).unwrap();
+        assert_eq!(at_zero["verdict"], expected, "{expr}");
+    }
+    let r = routh::evaluate_k(&json!({"expr":"s-K","k_val":0.00001})).unwrap();
+    assert_eq!(r["verdict"], "Instável");
+    assert_eq!(r["roots"][0]["zone"], "SPD");
+    assert!(routh::evaluate_k(&json!({"expr":"K*s+K","k_val":0.})).is_err());
 }
