@@ -251,13 +251,13 @@ impl Matrix {
     /// Solve square A*X=B by Gaussian elimination with partial pivoting.
     /// Rectangular least-squares systems are explicitly unsupported.
     pub fn solve(&self, rhs: &Self) -> Result<Self> {
+        if self.is_scalar() {
+            return rhs.zip_complex(self, |b, a| b / a);
+        }
         self.require_real()?;
         rhs.require_real()?;
         self.require_matrix()?;
         rhs.require_matrix()?;
-        if self.is_scalar() {
-            return rhs.map(|b| b / self.data[0]);
-        }
         if self.rows != self.cols || self.rows != rhs.rows {
             return Err(NumericError::semantic(
                 "A\\B requer A quadrada e B com o mesmo número de linhas neste marco".into(),
@@ -356,10 +356,13 @@ impl Matrix {
         self.zip_complex(rhs, Complex::pow)
     }
     pub fn range(start: f64, step: f64, end: f64) -> Result<Self> {
-        if !start.is_finite() || !step.is_finite() || !end.is_finite() || step == 0.0 {
+        if !start.is_finite() || !step.is_finite() || !end.is_finite() {
             return Err(NumericError::semantic(
-                "intervalo requer valores finitos e passo não nulo".into(),
+                "intervalo requer valores finitos".into(),
             ));
+        }
+        if step == 0. {
+            return Self::new(1, 0, vec![]);
         }
         let distance = (end - start) / step;
         if distance < 0.0 {
@@ -373,9 +376,24 @@ impl Matrix {
             ));
         }
         let len = count as usize;
+        // Generate from both endpoints, preserving a reachable decimal
+        // endpoint exactly. This also matters for equality masks and find-by-time.
+        let last = len - 1;
+        let endpoint = if last != 0
+            && (distance - last as f64).abs() <= 4. * f64::EPSILON * distance.abs().max(1.)
+        {
+            end
+        } else {
+            start + step * last as f64
+        };
         Self::new_nd_inner(
             vec![1, len],
-            execution::collect(len, |i| start + step * i as f64)?,
+            execution::collect(len, |i| match (2 * i).cmp(&last) {
+                std::cmp::Ordering::Less => start + step * i as f64,
+                std::cmp::Ordering::Greater => endpoint - step * (last - i) as f64,
+                std::cmp::Ordering::Equal if last == 0 => start,
+                std::cmp::Ordering::Equal => 0.5 * start + 0.5 * endpoint,
+            })?,
         )
     }
     pub fn sum(&self, dimension: Option<usize>) -> Result<Self> {
@@ -463,7 +481,7 @@ mod tests {
         assert_eq!(Matrix::range(3., -1., 1.).unwrap().data(), &[3., 2., 1.]);
         assert_eq!(Matrix::range(1., 1., 0.).unwrap().cols(), 0);
         assert_eq!(Matrix::range(0., 0.1, 0.3).unwrap().cols(), 4);
-        assert!(Matrix::range(1., 0., 2.).is_err());
+        assert_eq!(Matrix::range(1., 0., 2.).unwrap().shape(), &[1, 0]);
         assert!(Matrix::range(0., 1., f64::MAX).is_err());
         assert!(Matrix::filled(usize::MAX, 0, 0.).is_err());
         assert!(Matrix::new(2, 2, vec![1.]).is_err());

@@ -271,7 +271,7 @@ impl Parser {
             _ => return Err(Diagnostic::syntax("esperada expressão", t.span)),
         };
         loop {
-            if self.at(&T::LeftParen) && 50 >= min_bp {
+            if self.at(&T::LeftParen) && 50 >= min_bp && !(in_matrix && self.token().gap) {
                 let name = if let Kind::Variable(name) = &left.kind {
                     name.clone()
                 } else {
@@ -402,6 +402,11 @@ impl Parser {
                 }
             } else if self.at(&T::Comma) {
                 self.advance();
+                if self.at(&T::RightBracket) {
+                    self.advance();
+                    rows.push(row);
+                    break;
+                }
             } else if !self.token().gap {
                 return Err(self.error("esperado separador de elementos da matriz"));
             }

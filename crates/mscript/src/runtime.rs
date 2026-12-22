@@ -427,7 +427,7 @@ impl Session {
             Kind::End => return Err(Diagnostic::new("end requer contexto de indexação", span)),
             Kind::Not(e) => {
                 let m = self.numeric(e, outputs)?;
-                m.require_real().map_err(|e| Diagnostic::new(e.0, span))?;
+                num(m.require_logical_input(), span)?;
                 Value::Numeric(num(
                     num(m.map(|v| if v == 0. { 1. } else { 0. }), span)?.logical(),
                     span,
@@ -520,6 +520,7 @@ impl Session {
                     Operator::DotMul => a.zip_complex(&b, |x, y| x * y),
                     Operator::DotDiv => a.zip_complex(&b, |x, y| x / y),
                     Operator::DotLeftDiv => a.zip_complex(&b, |x, y| y / x),
+                    Operator::Power if a.is_scalar() && b.is_scalar() => a.element_power(&b),
                     Operator::Power => b.scalar_value().and_then(|p| a.power(p)),
                     Operator::DotPower => a.element_power(&b),
                     Operator::Eq
@@ -531,8 +532,8 @@ impl Session {
                     | Operator::And
                     | Operator::Or => {
                         if matches!(op, Operator::And | Operator::Or) {
-                            num(a.require_real(), span)?;
-                            num(b.require_real(), span)?;
+                            num(a.require_logical_input(), span)?;
+                            num(b.require_logical_input(), span)?;
                         }
                         let values = num(
                             a.zip_complex(&b, |x, y| {
@@ -728,7 +729,11 @@ impl Session {
                 } else {
                     shape = vec![indices.len(), 1];
                 }
-            } else if !matches!(args[0].kind, Kind::All) && m.is_vector() && index_vector {
+            } else if !matches!(args[0].kind, Kind::All)
+                && m.is_vector()
+                && !m.is_scalar()
+                && index_vector
+            {
                 shape = if m.rows() == 1 {
                     vec![1, indices.len()]
                 } else {
@@ -800,9 +805,9 @@ impl Session {
         let (min, max) = match name {
             "disp" | "sin" | "cos" | "tan" | "sqrt" | "abs" | "exp" | "log" | "numel"
             | "length" | "det" | "dcgain" => (1, 1),
-            "sum" | "mean" | "size" | "eye" => (1, 2),
-            "zeros" | "ones" => (1, 32),
-            "true" | "false" => (0, 32),
+            "sum" | "mean" | "size" => (1, 2),
+            "eye" => (0, 2),
+            "zeros" | "ones" | "true" | "false" => (0, 32),
             "complex" => (1, 2),
             "real" | "imag" | "conj" | "logical" | "double" | "ndims" | "isreal" | "islogical"
             | "class" => (1, 1),
@@ -1026,7 +1031,15 @@ impl Session {
             "linspace" => {
                 let start = scalar(0)?;
                 let end = scalar(1)?;
-                let n = if matrices.len() == 3 { dim(2)? } else { 100 };
+                let n = if matrices.len() == 3 {
+                    let count = scalar(2)?;
+                    if count.is_nan() {
+                        return Ok(Some(Value::Numeric(Matrix::scalar(f64::NAN))));
+                    }
+                    dimension(count.floor().max(0.), span)?
+                } else {
+                    100
+                };
                 if !start.is_finite() || !end.is_finite() {
                     return Err(Diagnostic::new("linspace requer extremos finitos", span));
                 }
@@ -1051,7 +1064,7 @@ impl Session {
             "log" => num(a.map_complex(Complex::log), span)?,
             "sin" => num(a.map_complex(Complex::sin), span)?,
             "cos" => num(a.map_complex(Complex::cos), span)?,
-            "tan" => num(a.map_complex(|v| v.sin() / v.cos()), span)?,
+            "tan" => num(a.map_complex(Complex::tan), span)?,
             "abs" => num(a.project(Complex::abs), span)?,
             "exp" => num(a.map_complex(Complex::exp), span)?,
             _ => unreachable!("built-in already validated"),
@@ -1136,6 +1149,9 @@ fn expression_label<'a>(expr: &'a Expr, fallback: &'a str) -> &'a str {
     }
 }
 fn construction_shape(matrices: &[&Matrix], span: Span) -> Result<Vec<usize>> {
+    // Constructors treat negative integer sizes as zero. Indexing, reshape
+    // and reduction dimensions keep the stricter dimension() contract.
+    let extent = |v: f64| dimension(if v.fract() == 0. { v.max(0.) } else { v }, span);
     if matrices.is_empty() {
         return Ok(vec![1, 1]);
     }
@@ -1143,7 +1159,7 @@ fn construction_shape(matrices: &[&Matrix], span: Span) -> Result<Vec<usize>> {
         let a = matrices[0];
         num(a.require_real(), span)?;
         if a.is_scalar() {
-            let n = dimension(num(a.scalar_value(), span)?, span)?;
+            let n = extent(num(a.scalar_value(), span)?)?;
             return Ok(vec![n, n]);
         }
         if !a.is_vector() || a.data().len() < 2 {
@@ -1152,11 +1168,11 @@ fn construction_shape(matrices: &[&Matrix], span: Span) -> Result<Vec<usize>> {
                 span,
             ));
         }
-        return a.data().iter().map(|&v| dimension(v, span)).collect();
+        return a.data().iter().copied().map(extent).collect();
     }
     matrices
         .iter()
-        .map(|m| dimension(num(m.scalar_value(), span)?, span))
+        .map(|m| extent(num(m.scalar_value(), span)?))
         .collect()
 }
 fn plot_vector(value: &Value, span: Span) -> Result<&[f64]> {

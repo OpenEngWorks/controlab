@@ -113,6 +113,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             }
             // Do not consume the dot belonging to an element-wise operator.
             if bytes.get(i) == Some(&b'.')
+                && !source[i..].starts_with("...")
                 && !bytes
                     .get(i + 1)
                     .is_some_and(|c| matches!(c, b'*' | b'/' | b'\\' | b'^' | b'\''))

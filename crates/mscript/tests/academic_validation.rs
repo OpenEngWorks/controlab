@@ -300,3 +300,22 @@ fn validate_q8_independent_reference_in_mscript() {
         );
     }
 }
+
+#[test]
+fn michigan_dc_motor_agrees_with_both_exponential_modes() {
+    let mut session = Session::new();
+    let run = session
+        .execute("s=tf('s'); G=2/(s^2+12*s+20.02); k=dcgain(G); [y,t]=step(G,0:0.01:5); plot(t,y);")
+        .unwrap();
+    assert_eq!(run.plots.len(), 1);
+    let gain = 2. / 20.02;
+    assert!((get_scalar(&session, "k") - gain).abs() < 1e-12);
+    let (slow, fast) = (6. - 15.98f64.sqrt(), 6. + 15.98f64.sqrt());
+    let expected: Vec<_> = (0..=500)
+        .map(|i| {
+            let t = i as f64 / 100.;
+            gain * (1. - (fast * (-slow * t).exp() - slow * (-fast * t).exp()) / (fast - slow))
+        })
+        .collect();
+    assert_vec_near(&get_vector(&session, "y"), &expected, 1e-12, "motor CC");
+}

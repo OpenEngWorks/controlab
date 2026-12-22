@@ -125,6 +125,19 @@ fn determinant_uses_the_existing_session() {
     check("det(ones(2))", 1, 1, &[0.]);
 }
 #[test]
+fn class_and_disp_report_the_numeric_storage_type() {
+    let mut session = Session::new();
+    let e = session
+        .execute("disp(class(1+2i)); disp(class(false(0,2))); disp(class(double(true)));")
+        .unwrap();
+    assert_eq!(e.outputs.len(), 3);
+    for (output, expected) in e.outputs.iter().zip(["double", "logical", "double"]) {
+        assert_eq!(output.name, None);
+        assert_eq!(output.value, Value::Text(expected.into()));
+    }
+    assert!(session.get("ans").is_none());
+}
+#[test]
 fn output_suppression_comments_strings_and_continuation() {
     let mut s = Session::new();
     let e=s.execute("% comentário\na=1; b=2\ndisp('olá ''mundo''');\ndisp(\"ok\");\na + ... % continuação\nb").unwrap();
@@ -162,10 +175,10 @@ fn diagnostics_and_invalid_inputs() {
         "A=[1 2]; A(3)",
         "A=[1 2]; A(1.5)",
         "[1 2]*[1 2]",
-        "zeros(-1)",
+        "zeros(-1.5)",
         "zeros(Inf)",
         "reshape(1:3,2,2)",
-        "1:0:3",
+        "1:Inf:3",
         "missing(1)",
         "missing",
         "for i=1:3\nend",
@@ -203,4 +216,47 @@ fn resource_limits_return_diagnostics() {
     assert!(Session::new().execute(&nested).is_err());
     let chain = std::iter::repeat_n("1", 300).collect::<Vec<_>>().join("+");
     assert!(Session::new().execute(&chain).is_err());
+}
+
+#[test]
+fn decimal_time_masks_constructor_defaults_and_empty_shapes() {
+    check("t=0:0.1:0.3;t(t==0.3)", 1, 1, &[0.3]);
+    check("t=0:0.1:1;t(t==0.7)", 1, 1, &[0.7]);
+    check("t=0.3:-0.1:0;t(end)", 1, 1, &[0.]);
+    check("t=0:0.25:0.9;t(end)", 1, 1, &[0.75]);
+    check("1:0:3", 1, 0, &[]);
+    check("linspace(0,1,3.7)", 1, 3, &[0., 0.5, 1.]);
+    check("linspace(0,1,-1)", 1, 0, &[]);
+    check("[zeros() ones() eye()]", 1, 3, &[0., 1., 1.]);
+    check("ones(-1,2)", 0, 2, &[]);
+    check("zeros([2 -1])", 2, 0, &[]);
+    check("A=1;A([1;1])", 2, 1, &[1., 1.]);
+    check("[1 (2+3),]", 1, 2, &[1., 5.]);
+    check("1... % comment\n+ 2", 1, 1, &[3.]);
+}
+
+#[test]
+fn complex_scalar_arithmetic_keeps_exact_real_powers_and_large_tangents() {
+    check("isreal(1i^2)", 1, 1, &[1.]);
+    check("[(1i)^2 (1i)^4]", 1, 2, &[-1., 1.]);
+    let z = evaluate("2^1i").element(0);
+    assert!((z.re - 2f64.ln().cos()).abs() < 1e-14 && (z.im - 2f64.ln().sin()).abs() < 1e-14);
+    let z = evaluate(r"(1+2i)\(2+3i)").element(0);
+    assert!((z.re - 1.6).abs() < 1e-14 && (z.im + 0.2).abs() < 1e-14);
+    let z = evaluate("1i/0").element(0);
+    assert_eq!((z.re, z.im), (0., f64::INFINITY));
+    let z = evaluate("tan(1+800i)").element(0);
+    assert_eq!((z.re, z.im), (0., 1.));
+}
+
+#[test]
+fn nan_is_not_a_truth_value_and_cannot_corrupt_a_logical_array() {
+    let mut session = Session::new();
+    session.execute("A=false(1,2);").unwrap();
+    let saved = session.get("A").cloned();
+    for expr in ["logical(NaN)", "~NaN", "1|NaN", "0&NaN", "A(1)=NaN"] {
+        let err = session.execute(expr).unwrap_err();
+        assert!(err.message.contains("NaN"), "{expr}: {err}");
+        assert_eq!(session.get("A"), saved.as_ref());
+    }
 }
