@@ -144,7 +144,7 @@ fn render_sized(app: &mut Controlab, ctx: &egui::Context, width: f32, height: f3
         id => apps::title(id).unwrap(),
     };
     assert!(
-        labels.contains("APPS") || labels.contains(title),
+        labels.contains("APPS") || labels.contains(&blocklab_gui::i18n::tr(ctx, title)),
         "Missing navigation on {} at {width}",
         app.page
     );
@@ -1615,5 +1615,32 @@ fn english_analysis_pages() {
             assert!(text.contains("Figure "), "{page}");
         }
         assert!(!text.contains("INÍCIO"));
+    }
+}
+
+#[test]
+fn scaled_analysis_reserves_plot_space_and_keeps_narrow_tabs_reachable() {
+    for (width, min_plot) in [(600., 320.), (800., 245.), (1024., 400.), (1366., 350.)] {
+        let ctx = touch_context();
+        let mut app = fixture(&ctx, false);
+        app.page = "time".into();
+        app.prefs.scale = 150;
+        app.change_language(&ctx, "en".into());
+        for _ in 0..4 {
+            render_sized(&mut app, &ctx, width, 768.);
+        }
+        if width == 600. {
+            click_label(&mut app, &ctx, width, 768., "Figure");
+            render_sized(&mut app, &ctx, width, 768.);
+        }
+        assert!(
+            app.plot_width >= min_plot,
+            "{width} leaves {} points for the plot",
+            app.plot_width
+        );
+        if width <= 1024. {
+            click_label(&mut app, &ctx, width, 768., "Results");
+            assert_eq!(app.analyses["time"].mobile_tab, 2);
+        }
     }
 }
