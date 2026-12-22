@@ -31,8 +31,8 @@ use std::io::Read;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const DEFAULT_GITHUB_API_LATEST_URL: &str =
-    "https://api.github.com/repos/enthonyaraujo/controLAB/releases/latest";
-pub const DEFAULT_REPOSITORY_URL: &str = "https://github.com/enthonyaraujo/controLAB";
+    "https://api.github.com/repos/enthonyaraujo/controlab/releases/latest";
+pub const DEFAULT_REPOSITORY_URL: &str = "https://github.com/enthonyaraujo/controlab";
 pub const USER_AGENT: &str = concat!("ControLAB/", env!("CARGO_PKG_VERSION"));
 const MAX_REDIRECTS: usize = 5;
 const MAX_METADATA_BYTES: u64 = 4 * 1024 * 1024;
@@ -43,6 +43,15 @@ pub struct UpdateCheckCache {
     pub etag: Option<String>,
     pub checked_at_unix: u64,
     pub last_result: Option<CachedReleaseCheck>,
+}
+
+impl UpdateCheckCache {
+    // A 304 has no body. After a restart the preferences only contain metadata,
+    // so fetch the complete release and verify it again before reusing an ETag.
+    fn conditional_etag(&self) -> Option<&str> {
+        self.last_result.as_ref()?;
+        self.etag.as_deref()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -319,7 +328,7 @@ pub fn check_for_updates(
         return check_direct_manifest_feed(config, &current_ver, cache, now);
     }
 
-    let prev_etag = cache.and_then(|c| c.etag.as_deref());
+    let prev_etag = cache.and_then(UpdateCheckCache::conditional_etag);
     let resp = http_get_checked(
         &config.endpoint_url,
         "application/vnd.github+json",
@@ -521,7 +530,7 @@ fn check_direct_manifest_feed(
     cache: Option<&UpdateCheckCache>,
     now: u64,
 ) -> Result<CheckOutcome, UpdateError> {
-    let prev_etag = cache.and_then(|c| c.etag.as_deref());
+    let prev_etag = cache.and_then(UpdateCheckCache::conditional_etag);
     let resp = http_get_checked(
         &config.endpoint_url,
         "application/json",

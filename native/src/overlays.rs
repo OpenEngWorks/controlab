@@ -431,12 +431,20 @@ impl Controlab {
                                         kit::paragraph(
                                             ui,
                                             &format!(
-                                                "Formato detectado: {}. Consulta, verifica SHA-256 + assinatura Ed25519 e instala atualizações nativas.",
+                                                "Formato detectado: {}.",
                                                 env_info.install_format.display_pt_br()
                                             ),
                                             sans(12.8, Weight::Regular),
                                             p.muted,
                                         );
+                                        let capability = if policy.trusted_keys.is_empty() {
+                                            "Consulta e download disponíveis. Esta compilação não tem uma chave pública confiável para instalação automática."
+                                        } else if env_info.install_format == controlab_updater::InstallFormat::LinuxPortable {
+                                            "Nesta instalação portátil, baixe o AppImage e faça a substituição manualmente."
+                                        } else {
+                                            "A instalação exige um pacote compatível com SHA-256 e assinatura Ed25519 válidos."
+                                        };
+                                        kit::paragraph(ui, capability, sans(12.8, Weight::Regular), p.muted);
                                     });
                                     ui.allocate_ui_with_layout(
                                         vec2(ui.available_width(), 40.0),
@@ -685,10 +693,24 @@ fn update_box(
                 update.version
             ),
         ),
-        UpdaterState::ReadyToInstall { update, .. } => (
-            Some(p.stable),
-            format!("ControLAB v{} pronto para instalar", update.version),
-        ),
+        UpdaterState::ReadyToInstall {
+            update,
+            integrity,
+            signature,
+            ..
+        } => {
+            if policy.authorize_install(integrity, signature).is_ok() {
+                (
+                    Some(p.stable),
+                    format!("ControLAB v{} pronto para instalar", update.version),
+                )
+            } else {
+                (
+                    Some(p.dependent),
+                    format!("ControLAB v{} baixado", update.version),
+                )
+            }
+        }
         UpdaterState::Installing { update, .. } => (
             Some(p.dependent),
             format!("Instalando ControLAB v{}...", update.version),
@@ -739,7 +761,7 @@ fn update_box(
                 kit::paragraph(
                     ui,
                     &format!(
-                        "Seu sistema ({}) está atualizado com as últimas melhorias científicas e de interface.",
+                        "Não há uma versão mais recente para {}.",
                         env_info.summary_badge()
                     ),
                     sans(13.0, Weight::Regular),
