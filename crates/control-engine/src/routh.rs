@@ -200,19 +200,37 @@ fn root_string(z: Complex64) -> String {
         real
     }
 }
+// Classify before rounding for display. A small real pole is not marginal.
+fn on_axis(p: &Complex64) -> bool {
+    p.re.abs() <= 1e-9 * p.im.abs().max(1.)
+}
+
+fn repeated_axis_pole(roots: &[Complex64]) -> bool {
+    roots.iter().enumerate().any(|(i, p)| {
+        on_axis(p)
+            && roots[..i]
+                .iter()
+                .any(|q| on_axis(q) && (p.im - q.im).abs() <= 1e-8 * p.im.abs().max(1.))
+    })
+}
+
 fn root_json(z: Complex64, zone: bool) -> Value {
     let r = round4(z.re);
     let im = round4(z.im);
     let mut value =
         json!({"real":r,"imag":im,"str":root_string(if zone{Complex64::new(r,im)}else{z})});
     if zone {
-        value["zone"] = json!(if r > 1e-4 {
-            "SPD"
-        } else if r < -1e-4 {
-            "SPE"
-        } else {
+        value["zone"] = json!(if on_axis(&z) {
             "jw"
+        } else if z.re > 0. {
+            "SPD"
+        } else {
+            "SPE"
         });
+        if r == 0. && !on_axis(&z) {
+            value["real"] = json!(z.re);
+            value["str"] = json!(root_string(z));
+        }
     }
     value
 }
@@ -458,6 +476,13 @@ pub fn analyze(data: &Value) -> Result<Value> {
         vec![]
     } else {
         numerical_roots(&poly, 0.)?
+    };
+    let (verdict, summary) = if changes == 0 && repeated_axis_pole(&roots) {
+        ("Instável", "Polos repetidos no eixo imaginário produzem uma resposta natural de amplitude crescente.".into())
+    } else if changes == 0 && roots.iter().any(|p| p.re == 0. && p.im == 0.) {
+        ("Marginalmente Estável", "Há um polo simples na origem e nenhum polo no semiplano direito. A resposta natural não converge a zero.".into())
+    } else {
+        (verdict, summary)
     };
     let (theme, title) = (data["theme"].as_str().unwrap_or("dark"), "Plano complexo s");
     let mut curves: Vec<(String, Vec<f64>, Vec<f64>)> = vec![];
@@ -708,23 +733,22 @@ pub fn evaluate_k(data: &Value) -> Result<Value> {
         .unwrap_or("s^3 + 3s^2 + 2s + K");
     let (poly, _) = parse_characteristic(source, true)?;
     require_affine_gain(&poly)?;
-    let k = data["k_val"].as_f64().unwrap_or(1.);
+    let k = crate::time_response::number(data, "k_val", 1.)?;
     if !k.is_finite() {
         return Err("O ganho K deve ser finito.".into());
     }
-    // The Python endpoint uses feedback(K*N,D), with N=1 when K is absent.
-    let roots = if k == 0. {
-        vec![]
-    } else if !poly.has_k() {
-        let mut c = poly.numeric(0.);
-        *c.last_mut().unwrap() += k;
-        polynomial::roots(&c)?
-    } else {
-        numerical_roots(&poly, k)?
-    };
-    let spd = roots.iter().filter(|r| r.re > 1e-4).count();
-    let jw = roots.iter().filter(|r| r.re.abs() <= 1e-4).count();
-    let verdict = if spd > 0 {
+    // Inspect D + K*N directly. K=0 still has the characteristic roots of D.
+    let mut coefficients = poly.numeric(k);
+    if !poly.has_k() {
+        *coefficients.last_mut().unwrap() += k;
+    }
+    if coefficients.iter().all(|&c| c == 0.) {
+        return Err("O ganho anula o polinômio característico.".into());
+    }
+    let roots = polynomial::roots(&coefficients)?;
+    let spd = roots.iter().filter(|r| !on_axis(r) && r.re > 0.).count();
+    let jw = roots.iter().filter(|r| on_axis(r)).count();
+    let verdict = if spd > 0 || repeated_axis_pole(&roots) {
         "Instável"
     } else if jw > 0 {
         "Marginalmente Estável"

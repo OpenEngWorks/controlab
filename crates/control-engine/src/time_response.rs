@@ -1,4 +1,4 @@
-//! Continuous temporal analysis, preserving the Python module's sampled metrics.
+//! Continuous temporal analysis. Step metrics use the stable DC limit by default.
 use crate::{
     Result,
     simulation::{self, Input},
@@ -50,7 +50,7 @@ pub(crate) fn display(v: Option<f64>, missing: &str) -> String {
         return missing.into();
     }
     if v.is_infinite() {
-        return "∞".into();
+        return if v.is_sign_negative() { "-∞" } else { "∞" }.into();
     }
     if v == 0. {
         return if v.is_sign_negative() {
@@ -110,41 +110,45 @@ fn constants(tf: &TransferFunction) -> (usize, [f64; 3], [f64; 3]) {
     }
     (kind, k, ess)
 }
-fn step_metrics(t: &[f64], y: &[f64], tf: &TransferFunction, threshold: f64) -> Value {
-    let final_value = y[y.len() - 1];
+fn step_metrics(
+    t: &[f64],
+    y: &[f64],
+    tf: &TransferFunction,
+    threshold: f64,
+    final_value: Option<f64>,
+) -> Value {
+    // Project onto the direction of the commanded change. Preserve the signed
+    // ordinate so the marker on a falling step stays on the actual curve.
+    let direction = final_value.unwrap_or(0.).signum();
     let mut peak = 0;
     for i in 1..y.len() {
-        if y[i] > y[peak] {
-            peak = i
+        if direction * y[i] > direction * y[peak] {
+            peak = i;
         }
     }
-    let overshoot = if final_value.abs() > 1e-12 {
-        Some(((y[peak] - final_value) / final_value.abs() * 100.).max(0.))
-    } else {
-        None
-    };
-    let (low, high) = if final_value >= 0. {
-        (0.1 * final_value, 0.9 * final_value)
-    } else {
-        (0.9 * final_value, 0.1 * final_value)
-    };
-    let a = y.iter().position(|&v| v >= low);
-    let b = y.iter().position(|&v| v >= high);
-    let rise = a.zip(b).map(|(a, b)| (t[b] - t[a]).max(0.));
-    let band = threshold * final_value.abs().max(1e-9);
-    let outside = y.iter().rposition(|&v| (v - final_value).abs() > band);
-    let settling = match outside {
-        None => Some(0.),
-        Some(i) if i + 1 < t.len() => Some(t[i + 1]),
-        _ => None,
-    };
+    let target = final_value.map(f64::abs).filter(|&v| v > 0.);
+    let rise = target.and_then(|v| {
+        let low = y.iter().position(|&x| direction * x >= 0.1 * v)?;
+        let high = y.iter().position(|&x| direction * x >= 0.9 * v)?;
+        Some(t[high] - t[low])
+    });
+    let settling = target.and_then(|v| {
+        let outside = y
+            .iter()
+            .rposition(|&x| (direction * x - v).abs() > threshold * v);
+        t.get(outside.map_or(0, |i| i + 1)).copied()
+    });
+    // A window ending on the approach to the target cannot establish a
+    // zero overshoot. Report an observed peak only after crossing or settling.
+    let observed = target.filter(|&v| direction * y[peak] >= v || settling.is_some());
+    let overshoot = observed.map(|v| ((direction * y[peak] - v) / v * 100.).max(0.));
     let wn = if tf.den.len() == 3 && tf.den[2] / tf.den[0] > 0. {
         Some((tf.den[2] / tf.den[0]).sqrt())
     } else {
         None
     };
     let zeta = wn.map(|w| tf.den[1] / tf.den[0] / (2. * w));
-    json!({"final_value":final_value,"peak_value":y[peak],"overshoot_percent":overshoot,"rise_time":rise,"peak_time":t[peak],"settling_time":settling,"damping_ratio":zeta,"natural_frequency":wn})
+    json!({"final_value":final_value,"peak_value":observed.map(|_| y[peak]),"overshoot_percent":overshoot,"rise_time":rise,"peak_time":observed.map(|_| t[peak]),"settling_time":settling,"damping_ratio":zeta,"natural_frequency":wn})
 }
 pub fn analyze(p: &Value) -> Result<Value> {
     let threshold = number(p, "settling_threshold", 0.02)?;
@@ -170,8 +174,23 @@ pub fn analyze(p: &Value) -> Result<Value> {
     let impulse = simulation::simulate(&tf, &t, Input::Impulse)?;
     let poles = tf.poles()?;
     let stable = poles.iter().all(|v| v.re < -1e-9);
-    let metrics = step_metrics(&t, &y, &tf, threshold);
-    let (kind, k, ess) = constants(&tf);
+    let final_value = match p.get("step_reference").and_then(Value::as_str) {
+        None | Some("dc_gain") => stable.then(|| tf.dc_gain()).filter(|v| v.is_finite()),
+        Some("last_sample") => y.last().copied(),
+        Some(_) => return Err("Referência do degrau inválida.".into()),
+    };
+    let metrics = step_metrics(&t, &y, &tf, threshold, final_value);
+    let (kind, k, mut ess) = constants(&tf);
+    // The static error constants describe a separate unity feedback loop.
+    // Final-value errors require that loop to be asymptotically stable.
+    if p["step_reference"] != "last_sample"
+        && !tf
+            .feedback(&TransferFunction::scalar(1.), -1.)
+            .and_then(|closed| closed.poles())
+            .is_ok_and(|poles| poles.iter().all(|p| p.re < -1e-9))
+    {
+        ess = [f64::NAN; 3];
+    }
     let mut width = 1288.;
     let dpi = p["dpi"]
         .as_u64()
@@ -214,34 +233,38 @@ pub fn analyze(p: &Value) -> Result<Value> {
     );
     step.axes();
     step.line(&t, &y, "#000000", 2., "");
-    let final_value = metrics["final_value"].as_f64().unwrap();
-    let peak = metrics["peak_value"].as_f64().unwrap();
-    let peak_time = metrics["peak_time"].as_f64().unwrap();
-    step.line(
-        &[0., t[t.len() - 1] * 1.09],
-        &[final_value, final_value],
-        "#64748B",
-        1.2,
-        "6 4",
-    );
-    step.label(
-        t[t.len() - 1],
-        final_value,
-        &format!("{final_value:0.2}").replace('.', ","),
-        6.,
-        0.,
-        false,
-    );
-    step.line(&[peak_time, peak_time], &[0., peak], "#334155", 1.1, "2 4");
-    step.dot(peak_time, peak);
-    let os = metrics["overshoot_percent"].as_f64();
-    let label = if os.is_some_and(|v| v > 0.) {
-        format!("Mp {:0.1}%", os.unwrap())
-    } else {
-        format!("{peak:0.2}")
+    if let Some(final_value) = final_value.filter(|v| (step.bounds.2..=step.bounds.3).contains(v)) {
+        step.line(
+            &[0., t[t.len() - 1] * 1.09],
+            &[final_value, final_value],
+            "#64748B",
+            1.2,
+            "6 4",
+        );
+        step.label(
+            t[t.len() - 1],
+            final_value,
+            &format!("{final_value:0.2}").replace('.', ","),
+            6.,
+            0.,
+            false,
+        );
     }
-    .replace('.', ",");
-    step.label(peak_time, peak, &label, 10., -8., true);
+    if let (Some(peak), Some(peak_time)) = (
+        metrics["peak_value"].as_f64(),
+        metrics["peak_time"].as_f64(),
+    ) {
+        step.line(&[peak_time, peak_time], &[0., peak], "#334155", 1.1, "2 4");
+        step.dot(peak_time, peak);
+        let os = metrics["overshoot_percent"].as_f64();
+        let label = if os.is_some_and(|v| v > 0.) {
+            format!("Mp {:0.1}%", os.unwrap())
+        } else {
+            format!("{peak:0.2}")
+        }
+        .replace('.', ",");
+        step.label(peak_time, peak, &label, 10., -8., true);
+    }
     step.legend(&[("Resposta ao degrau y(t)", "#000000", false)], false);
     let (mut image, mut svg) = step.finish()?;
     let step_plot = json!({"image":image,"svg":svg});

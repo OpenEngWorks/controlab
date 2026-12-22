@@ -223,6 +223,13 @@ fn plateau_proof(
 // Fixture-only adapters for Python public helpers. These are deliberately not
 // actions exposed by the production scientific JSON protocol.
 fn fixture_response(input: &Value) -> Value {
+    // Frozen Python traces use the last sample as the reference, even for
+    // divergent responses. Compare that explicit mode without changing fixtures.
+    if input["action"] == "time_response" {
+        let mut sampled = input.clone();
+        sampled["step_reference"] = json!("last_sample");
+        return controlab_engine::dispatch::dispatch(&sampled);
+    }
     if input["action"] != "__core__" {
         return controlab_engine::dispatch::dispatch(input);
     }
@@ -364,7 +371,7 @@ fn parity(args: &[String]) -> Result<bool, String> {
     if reports.is_empty() {
         return Err("Nenhum caso corresponde aos filtros.".into());
     }
-    let report = json!({"scope":section.map_or("response",String::as_str),"numeric_atol":1e-9,"numeric_rtol":1e-7,"percentage_atol":100e-9,"numeric_metric_text":"same numeric tolerance; type/label/unit remain exact","matched":matched,"failed":failed,"archived":archived,"visual_assets_checked":assets,"visual_criterion":visual::CRITERION,"complete_parity":section.is_none()&&failed==0,"cases":reports});
+    let report = json!({"step_reference":"last_sample","scope":section.map_or("response",String::as_str),"numeric_atol":1e-9,"numeric_rtol":1e-7,"percentage_atol":100e-9,"numeric_metric_text":"same numeric tolerance; type/label/unit remain exact","matched":matched,"failed":failed,"archived":archived,"visual_assets_checked":assets,"visual_criterion":visual::CRITERION,"complete_parity":section.is_none()&&failed==0,"cases":reports});
     println!("{}", serde_json::to_string_pretty(&report).unwrap());
     // Figures are compared by `visual::check` inside each case, so any visual
     // difference already counts as a failed case.

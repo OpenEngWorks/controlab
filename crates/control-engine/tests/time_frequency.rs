@@ -8,7 +8,7 @@ fn near(value: &serde_json::Value, expected: f64, tolerance: f64) {
 }
 #[test]
 fn temporal_metrics_match_python_samples() {
-    let r = time_response::analyze(&json!({"expr":"4/(s^2+2*s+4)","final_time":10,"points":1000}))
+    let r = time_response::analyze(&json!({"expr":"4/(s^2+2*s+4)","final_time":10,"points":1000,"step_reference":"last_sample"}))
         .unwrap();
     let s = &r["details"]["step"];
     near(&s["final_value"], 1.000024293994804, 1e-10);
@@ -30,11 +30,11 @@ fn temporal_metrics_match_python_samples() {
     );
 }
 #[test]
-fn temporal_negative_gain_and_type_one_preserve_metrics() {
+fn negative_gain_and_type_one_have_physical_metrics() {
     let r =
         time_response::analyze(&json!({"expr":"-2/(s+1)","final_time":10,"points":1000})).unwrap();
-    near(&r["details"]["step"]["overshoot_percent"], 100., 1e-10);
-    near(&r["details"]["step"]["rise_time"], 0., 1e-10);
+    near(&r["details"]["step"]["overshoot_percent"], 0., 1e-10);
+    near(&r["details"]["step"]["rise_time"], 9f64.ln(), 0.011);
     let r = time_response::analyze(
         &json!({"expr":"5/(s*(s+2))","final_time":8,"points":300,"response_type":"impulse"}),
     )
@@ -76,4 +76,48 @@ fn frequency_infinite_and_negative_margins_are_not_sampled() {
     assert_eq!(r["details"]["stable"], false);
     assert!(frequency_response::analyze(&json!({"omega_min":0})).is_err());
     assert!(frequency_response::analyze(&json!({"omega_min":1e-8,"omega_max":1e8})).is_err());
+}
+
+#[test]
+fn no_false_settling_when_truncated_unstable_or_without_dc_response() {
+    for g in ["1/(s+1)", "1/(s-1)", "1/s", "s/(s+1)"] {
+        let r = time_response::analyze(&json!({"expr":g, "final_time":0.2})).unwrap();
+        let step = &r["details"]["step"];
+        assert!(step["settling_time"].is_null(), "{g}: {step}");
+        assert!(step["rise_time"].is_null(), "{g}: {step}");
+        for key in ["peak_time", "peak_value", "overshoot_percent"] {
+            assert!(step[key].is_null(), "{g}: {step}");
+        }
+        if g == "1/(s-1)" {
+            assert!(r["details"]["steady_state"]["ess_step"].is_null());
+        }
+        if g == "1/(s+1)" {
+            near(&step["final_value"], 1., 1e-12);
+        } else if g != "s/(s+1)" {
+            assert!(step["final_value"].is_null());
+        }
+    }
+}
+
+#[test]
+fn mirrored_steps_and_negative_closed_dc_gain() {
+    let r = time_response::analyze(&json!({"expr":"-4/(s^2+2*s+4)","points":4000,"final_time":10}))
+        .unwrap();
+    let step = &r["details"]["step"];
+    near(
+        &step["overshoot_percent"],
+        100. * (-std::f64::consts::PI / 3f64.sqrt()).exp(),
+        0.001,
+    );
+    near(
+        &step["peak_time"],
+        std::f64::consts::PI / 3f64.sqrt(),
+        0.002,
+    );
+    let r = frequency_response::analyze(&json!({"expr":"-0.5/(s+1)"})).unwrap();
+    near(
+        &r["details"]["bandwidth"],
+        0.5 * (10f64.powf(0.3) - 1.).sqrt(),
+        1e-9,
+    );
 }

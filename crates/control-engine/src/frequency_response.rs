@@ -117,7 +117,7 @@ fn logspace(a: f64, b: f64, n: usize) -> Vec<f64> {
 }
 /// Match LTI.bandwidth: default feature grid first, then bisection at -3 dB.
 fn bandwidth(tf: &TransferFunction) -> Result<Option<f64>> {
-    let dc = tf.dc_gain();
+    let dc = tf.dc_gain().abs();
     if dc.is_infinite() {
         return Ok(Some(f64::INFINITY));
     }
@@ -143,7 +143,7 @@ fn bandwidth(tf: &TransferFunction) -> Result<Option<f64>> {
     };
     let mut a = omega[if idx == 0 { omega.len() - 1 } else { idx - 1 }];
     let mut b = omega[idx];
-    let target = dc.abs() * factor;
+    let target = dc * factor;
     let eval = |w: f64| tf.evaluate(C::new(0., w)).norm() - target;
     let mut fa = eval(a);
     let fb = eval(b);

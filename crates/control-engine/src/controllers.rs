@@ -2252,7 +2252,7 @@ fn metrics(tf: &TransferFunction, t: &[f64], threshold: f64) -> Result<Value> {
     let y = simulation::simulate(tf, t, Input::Step)?;
     let steady = tf.dc_gain();
     let sign = steady.signum();
-    if !steady.is_finite() || sign == 0. {
+    if !steady.is_finite() || steady == 0. {
         return Ok(
             json!({"overshoot_percent":null,"settling_time":null,"rise_time":null,"peak":"∞","peak_time":"∞","steady_state_value":null}),
         );
