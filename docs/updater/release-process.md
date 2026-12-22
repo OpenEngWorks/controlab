@@ -1,5 +1,7 @@
 # Processo Seguro de Release e GitHub Actions
 
+A versão `v1.2.0` tem distribuição manual pelo GitHub Releases. Essa tag fica fora do fluxo de publicação automática. Os instaladores desktop vêm da CI do PR validado e o APK exige assinatura de produção local. A release inclui `SHA256SUMS.txt` e não fornece manifesto para instalação automática. A consulta ao iniciar fica desativada por padrão.
+
 ## 1. Fluxo Completo em `.github/workflows/build-all.yml`
 
 A CI roda na abertura, reabertura e atualização de PRs para `main`. Pushes em branches, inclusive o merge em `main`, não disparam outra execução. A assinatura Android de produção fica restrita às tags `v*`, que mantêm as validações obrigatórias de release.

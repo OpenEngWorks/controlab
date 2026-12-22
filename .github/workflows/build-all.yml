@@ -2,7 +2,8 @@ name: Multiplatform Build & Release (Linux, Windows, Android)
 
 on:
   push:
-    tags: ['v*']
+    # v1.2.0 is distributed manually from the validated PR, without an updater feed.
+    tags: ['v*', '!v1.2.0']
   pull_request:
     branches: [main]
 

@@ -102,10 +102,6 @@ pub struct Recent {
     timestamp: u64,
 }
 
-fn default_auto_check_updates() -> bool {
-    true
-}
-
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Preferences {
@@ -117,7 +113,6 @@ struct Preferences {
     language: String,
     folder: String,
     recents: Vec<Recent>,
-    #[serde(default = "default_auto_check_updates")]
     auto_check_updates: bool,
     last_update_check_unix: u64,
     update_etag: Option<String>,
@@ -132,7 +127,7 @@ impl Default for Preferences {
             language: "pt-BR".into(),
             folder: String::new(),
             recents: Vec::new(),
-            auto_check_updates: true,
+            auto_check_updates: false,
             last_update_check_unix: 0,
             update_etag: None,
         }
