@@ -505,7 +505,7 @@ dependencies = [
 
 [[package]]
 name = "blocklab-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "num-bigint",
  "num-integer",
@@ -519,7 +519,7 @@ dependencies = [
 
 [[package]]
 name = "blocklab-gui"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "blocklab-core",
  "eframe",
@@ -736,7 +736,7 @@ dependencies = [
 
 [[package]]
 name = "controlab-engine"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64",
  "latex-rust",
@@ -754,7 +754,7 @@ dependencies = [
 
 [[package]]
 name = "controlab-native"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "android-activity",
  "base64",
@@ -777,7 +777,7 @@ dependencies = [
 
 [[package]]
 name = "controlab-updater"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64",
  "dirs",
@@ -1980,7 +1980,7 @@ dependencies = [
 
 [[package]]
 name = "mscript"
-version = "1.1.0"
+version = "1.2.0"
 
 [[package]]
 name = "naga"
@@ -4656,7 +4656,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64",
  "controlab-engine",
