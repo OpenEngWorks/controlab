@@ -304,9 +304,10 @@ jobs:
             echo "::error::APK de release assinado com chave Android Debug! Publicação bloqueada."
             exit 1
           fi
-          CERT_SHA256="$(echo "$SIGN_OUT" | awk '/Signer #1 certificate SHA-256 digest:/ {print $NF}' | tr 'A-F' 'a-f')"
-          if [ -z "$CERT_SHA256" ]; then
-            echo "::error::Não foi possível extrair o fingerprint SHA-256 do certificado do APK."
+          # Different signing schemes can report the same certificate more than once.
+          CERT_SHA256="$(awk '/^(Signer #1|V[0-9]+ Signer:) certificate SHA-256 digest: / {print tolower($NF)}' <<< "$SIGN_OUT" | sort -u)"
+          if [[ ! "$CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::O apksigner não informou um único SHA-256 válido para o certificado do APK."
             exit 1
           fi
           echo "Fingerprint público SHA-256 do certificado Android: $CERT_SHA256"
