@@ -2,6 +2,8 @@
 
 ## 1. Fluxo Completo em `.github/workflows/build-all.yml`
 
+A CI roda na abertura, reabertura e atualização de PRs para `main`. Pushes em branches, inclusive o merge em `main`, não disparam outra execução. A assinatura Android de produção fica restrita às tags `v*`, que mantêm as validações obrigatórias de release.
+
 O workflow de release foi endurecido para impedir publicações não assinadas, sobrescritas acidentais ou releases incompletas visíveis ao atualizador:
 
 ```mermaid
