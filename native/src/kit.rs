@@ -116,6 +116,7 @@ pub fn spaced(ui: &mut Ui, text: &str, font: FontId, color: Color32, spacing: f3
 pub fn italic(ui: &mut Ui, text: &str, font: FontId, color: Color32) -> Response {
     let mut job = job(text, font, color, 0.0);
     job.sections[0].format.italics = true;
+    job.wrap.max_width = ui.available_width();
     let g = ui.fonts_mut(|f| f.layout_job(job));
     let (rect, response) = ui.allocate_exact_size(g.size(), Sense::hover());
     ui.painter().galley(rect.min, g, color);

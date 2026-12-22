@@ -383,14 +383,7 @@ fn scientific(ui: &mut Ui, view: &View, f: &mut Formulas) {
         };
         let has = !r.is_null();
         let rows = [
-            (
-                "Sobressinal",
-                if has && step["overshoot_percent"].is_null() {
-                    "0,0 %".into()
-                } else {
-                    cell("overshoot_percent", 1, "%")
-                },
-            ),
+            ("Sobressinal", cell("overshoot_percent", 1, "%")),
             ("Tempo de pico", cell("peak_time", 2, "s")),
             ("Tempo de subida", cell("rise_time", 2, "s")),
             ("Tempo de acomodação", cell("settling_time", 1, "s")),
@@ -582,7 +575,26 @@ fn verification_panel(ui: &mut Ui, p: &Palette, verification: &Value) {
     ui.add_space(6.0);
 }
 
-/// `.scientific-latex-grid`: two columns of cards; the last odd card spans both.
+// Keep each equation readable. Use one column if either member of a
+// proposed pair would need horizontal scrolling, including after typesetting.
+fn formula_columns(width: f32, equations: &[f32]) -> usize {
+    let inner = (width - 6.0) / 2.0 - 20.0;
+    if equations.len() == 2 && inner >= 210.0 && equations.iter().all(|&w| w <= inner) {
+        2
+    } else {
+        1
+    }
+}
+
+// Allow a modest reduction for long formulas. Beyond this, leave room for
+// the horizontal scrollbar instead of cutting off a fraction or subscript.
+fn formula_size(size: Option<egui::Vec2>, width: f32, em: f32) -> (f32, f32) {
+    let Some(size) = size else { return (em, 24.0) };
+    let scale = ((width - 1.0) / size.x.max(1.)).clamp(0.8, 1.);
+    let scrollbar = if size.x * scale > width { 14.0 } else { 0.0 };
+    (em * scale, size.y * scale + scrollbar)
+}
+
 fn latex_grid(ui: &mut Ui, view: &View, f: &mut Formulas, items: &[Value]) {
     if items.is_empty() {
         return;
@@ -595,21 +607,20 @@ fn latex_grid(ui: &mut Ui, view: &View, f: &mut Formulas, items: &[Value]) {
     let em = 13.6 * KATEX_SCALE;
     let mut i = 0;
     while i < items.len() {
-        let pair = if i + 1 < items.len() { 2 } else { 1 };
+        let sizes = [Some(&items[i]), items.get(i + 1)]
+            .map(|item| item.and_then(|item| f.size(text(&item["value"]), em)));
+        let pair = if i + 1 < items.len() {
+            formula_columns(width, &sizes.map(|s| s.map_or(0., |v| v.x)))
+        } else {
+            1
+        };
         let col = if pair == 2 {
             (width - 6.0) / 2.0
         } else {
             width
         };
-        let height = (0..pair)
-            .map(|j| {
-                10.0 + 2.0
-                    + 21.0
-                    + f.size(text(&items[i + j]["value"]), em)
-                        .map_or(22.0, |s| s.y)
-                    + 10.0
-            })
-            .fold(0.0, f32::max);
+        let dims = sizes.map(|size| formula_size(size, col - 20., em));
+        let height = 43. + dims[..pair].iter().map(|d| d.1).fold(0., f32::max);
         let (row, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         for j in 0..pair {
             let item = &items[i + j];
@@ -662,8 +673,8 @@ fn latex_grid(ui: &mut Ui, view: &View, f: &mut Formulas, items: &[Value]) {
                     .id_salt(("latex", i + j))
                     .layout(egui::Layout::top_down(egui::Align::Center)),
             );
-            child.set_clip_rect(math_rect);
-            f.math_centered(&mut child, text(&item["value"]), em, p.text);
+            child.shrink_clip_rect(math_rect);
+            f.math_centered(&mut child, text(&item["value"]), dims[j].0, p.text);
         }
         ui.add_space(6.0);
         i += pair;
@@ -677,7 +688,7 @@ fn latex_stack(ui: &mut Ui, view: &View, f: &mut Formulas, items: &[Value]) {
     ui.add_space(17.0);
     for (i, item) in items.iter().enumerate() {
         let width = ui.available_width() - 40.0;
-        let math = f.size(text(&item["value"]), em).map_or(24.0, |s| s.y);
+        let (em, math) = formula_size(f.size(text(&item["value"]), em), width - 36., em);
         let (row, _) = ui.allocate_exact_size(
             vec2(ui.available_width(), 18.0 + 16.0 + 14.0 + math + 20.0),
             Sense::hover(),
@@ -734,7 +745,7 @@ fn latex_stack(ui: &mut Ui, view: &View, f: &mut Formulas, items: &[Value]) {
                 .id_salt(("latex-stack", i))
                 .layout(egui::Layout::top_down(egui::Align::Center)),
         );
-        child.set_clip_rect(math_rect);
+        child.shrink_clip_rect(math_rect);
         f.math_centered(&mut child, text(&item["value"]), em, p.text);
         ui.add_space(13.0);
     }
@@ -2640,6 +2651,18 @@ pub fn empty_message(id: &str) -> &'static [(&'static str, bool)] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formula_cards_reserve_space_for_wide_expressions() {
+        assert_eq!(formula_columns(360., &[120., 120.]), 1);
+        assert_eq!(formula_columns(640., &[160., 450.]), 1);
+        assert_eq!(formula_columns(640., &[160., 230.]), 2);
+        let (em, h) = formula_size(Some(vec2(390., 40.)), 340., 16.);
+        assert!((12.8..16.).contains(&em) && h >= 40. * em / 16.);
+        let (em, h) = formula_size(Some(vec2(840., 40.)), 320., 16.);
+        assert_eq!(em, 12.8);
+        assert!(h >= 40. * 0.8 + 14.);
+    }
 
     #[test]
     fn crossings_list_each_conjugate_pair_once() {
