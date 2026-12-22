@@ -1,6 +1,7 @@
 //! Painel de resultado: T(s) desenhada como fração, modo simbólico ou
 //! numérico, parâmetros, botões de copiar e a lista didática do Mason.
 
+use crate::i18n::tr;
 use std::collections::{BTreeMap, HashSet};
 
 use blocklab_core::diagram::{Diagram, NodeId, NodeKind};
@@ -324,8 +325,8 @@ impl App {
         ui.horizontal(|ui| {
             ui.heading("Y(s) / X(s)");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.selectable_value(&mut self.mode, Mode::Numeric, "Numérico");
-                ui.selectable_value(&mut self.mode, Mode::Symbolic, "Simbólico");
+                ui.selectable_value(&mut self.mode, Mode::Numeric, tr(ui.ctx(), "Numérico"));
+                ui.selectable_value(&mut self.mode, Mode::Symbolic, tr(ui.ctx(), "Simbólico"));
             });
         });
         ui.separator();
@@ -333,16 +334,19 @@ impl App {
         if self.solver.is_running() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("calculando…");
-                if ui.button("Cancelar").clicked() {
+                ui.label(tr(ui.ctx(), "calculando…"));
+                if ui.button(tr(ui.ctx(), "Cancelar")).clicked() {
                     self.solver.cancel();
                     self.cancelled = true;
                 }
             });
         } else if self.cancelled {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Cálculo cancelado.").color(ui.visuals().warn_fg_color));
-                if ui.button("Recalcular").clicked() {
+                ui.label(
+                    RichText::new(tr(ui.ctx(), "Cálculo cancelado."))
+                        .color(ui.visuals().warn_fg_color),
+                );
+                if ui.button(tr(ui.ctx(), "Recalcular")).clicked() {
                     self.cancelled = false;
                     self.solver.invalidate();
                 }
@@ -353,7 +357,7 @@ impl App {
             .auto_shrink(false)
             .show(ui, |ui| match &self.result.outcome {
                 None => {
-                    ui.label(RichText::new("Aguardando o primeiro cálculo…").weak());
+                    ui.label(RichText::new(tr(ui.ctx(), "Aguardando o primeiro cálculo…")).weak());
                 }
                 Some(Err(SolveError::Invalid(errs))) => {
                     let errs = errs.clone();
@@ -392,7 +396,7 @@ impl App {
     }
 
     fn errors_ui(&mut self, ui: &mut egui::Ui, errs: &[blocklab_core::diagram::DiagramError]) {
-        ui.label(RichText::new("O diagrama ainda não pode ser resolvido:").strong());
+        ui.label(RichText::new(tr(ui.ctx(), "O diagrama ainda não pode ser resolvido:")).strong());
         ui.add_space(4.0);
         for e in errs {
             let text = e.describe(&self.doc.diagram);
@@ -402,7 +406,7 @@ impl App {
                 ui.label(RichText::new(format!("• {text}")).color(color));
             } else if ui
                 .link(RichText::new(format!("• {text}")).color(color))
-                .on_hover_text("Clique para selecionar no diagrama")
+                .on_hover_text(tr(ui.ctx(), "Clique para selecionar no diagrama"))
                 .clicked()
             {
                 self.sel = Selection {
@@ -463,26 +467,26 @@ impl App {
                 });
             });
         if let Some(n) = note {
-            ui.label(RichText::new(n).color(ui.visuals().warn_fg_color));
+            ui.label(RichText::new(tr(ui.ctx(), &n)).color(ui.visuals().warn_fg_color));
         }
         ui.add_space(8.0);
         let mut copied = None;
         ui.horizontal_wrapped(|ui| {
-            ui.menu_button("Copiar LaTeX ▾", |ui| {
+            ui.menu_button(tr(ui.ctx(), "Copiar LaTeX ▾"), |ui| {
                 for wrap in LatexWrap::ALL {
-                    if ui.button(wrap.label()).clicked() {
+                    if ui.button(tr(ui.ctx(), wrap.label())).clicked() {
                         ui.ctx().copy_text(wrap.apply(&latex));
                         copied = Some("LaTeX");
                     }
                 }
             });
-            if ui.button("Copiar texto").clicked() {
+            if ui.button(tr(ui.ctx(), "Copiar texto")).clicked() {
                 ui.ctx().copy_text(text.clone());
                 copied = Some("texto");
             }
             if ui
-                .button("Copiar ASCII")
-                .on_hover_text("Com * e -, para MATLAB/Python")
+                .button(tr(ui.ctx(), "Copiar ASCII"))
+                .on_hover_text(tr(ui.ctx(), "Com * e -, para MATLAB/Python"))
                 .clicked()
             {
                 ui.ctx().copy_text(ascii.clone());
@@ -510,23 +514,24 @@ impl App {
                 );
             });
         ui.label(
-            RichText::new(
+            RichText::new(tr(
+                ui.ctx(),
                 "Para o Word ou outro editor de equação, use Copiar LaTeX ▾ → só a fórmula.",
-            )
+            ))
             .weak()
             .small(),
         );
 
         ui.add_space(8.0);
-        egui::CollapsingHeader::new(format!("Parâmetros ({})", symbols.len()))
+        egui::CollapsingHeader::new(tr(ui.ctx(), &format!("Parâmetros ({})", symbols.len())))
             .default_open(true)
             .show(ui, |ui| {
                 if symbols.is_empty() {
-                    ui.label(RichText::new("Nenhum símbolo: o resultado já é numérico.").weak());
+                    ui.label(RichText::new(tr(ui.ctx(), "Nenhum símbolo: o resultado já é numérico.")).weak());
                     return;
                 }
                 ui.label(
-                    RichText::new("Valores para o modo numérico (vazio = continua simbólico). Aceita 10, 0.5, 1/3.")
+                    RichText::new(tr(ui.ctx(), "Valores para o modo numérico (vazio = continua simbólico). Aceita 10, 0.5, 1/3."))
                         .weak()
                         .small(),
                 );
@@ -556,7 +561,7 @@ impl App {
                 }
             });
 
-        egui::CollapsingHeader::new("Caminhos e laços (Mason)")
+        egui::CollapsingHeader::new(tr(ui.ctx(), "Caminhos e laços (Mason)"))
             .default_open(true)
             .show(ui, |ui| {
                 let hint = if self.layout.is_touch() {
@@ -564,9 +569,9 @@ impl App {
                 } else {
                     "T = Σ Pₖ·Δₖ / Δ   — passe o mouse para destacar (clique fixa)"
                 };
-                ui.label(RichText::new(hint).weak().small());
+                ui.label(RichText::new(tr(ui.ctx(), hint)).weak().small());
                 ui.add_space(4.0);
-                ui.label(RichText::new("Caminhos diretos").strong());
+                ui.label(RichText::new(tr(ui.ctx(), "Caminhos diretos")).strong());
                 for (label, route, dk, nodes) in &paths {
                     let pinned = self.pinned.as_ref() == Some(label);
                     let (hovered, clicked) = mason_item(ui, pinned, |ui| {
@@ -579,9 +584,9 @@ impl App {
                     self.mason_hover(&report, label, nodes, hovered, clicked, pinned);
                 }
                 ui.add_space(4.0);
-                ui.label(RichText::new(format!("Laços ({})", loops.len())).strong());
+                ui.label(RichText::new(tr(ui.ctx(), &format!("Laços ({})", loops.len()))).strong());
                 if loops.is_empty() {
-                    ui.label(RichText::new("nenhum").weak());
+                    ui.label(RichText::new(tr(ui.ctx(), "nenhum")).weak());
                 }
                 for (label, route, nodes) in &loops {
                     let pinned = self.pinned.as_ref() == Some(label);
@@ -593,7 +598,7 @@ impl App {
                 }
                 if !nontouching.is_empty() {
                     ui.add_space(4.0);
-                    ui.label(RichText::new("Laços que não se tocam").strong());
+                    ui.label(RichText::new(tr(ui.ctx(), "Laços que não se tocam")).strong());
                     ui.label(RichText::new(nontouching.join(",  ")).strong());
                 }
                 ui.add_space(4.0);

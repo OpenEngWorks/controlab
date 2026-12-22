@@ -1,6 +1,7 @@
 //! Canvas: teste de clique, arrastar/ligar/selecionar, zoom/pan, edição
 //! de texto no nó e menu de contexto.
 
+use crate::i18n::tr;
 use std::collections::HashSet;
 
 use blocklab_core::diagram::{
@@ -507,7 +508,7 @@ impl App {
             painter.text(
                 at + egui::vec2(14.0, -14.0),
                 Align2::LEFT_BOTTOM,
-                item.label(),
+                tr(ui.ctx(), item.label()),
                 FontId::proportional(13.0),
                 ui.visuals().text_color(),
             );
@@ -638,16 +639,16 @@ impl App {
                 ..
             }) => self.node_menu(ui, id),
             Hit::Wire(id) => {
-                if ui.button("Apagar fio").clicked() {
+                if ui.button(tr(ui.ctx(), "Apagar fio")).clicked() {
                     self.doc.edit(|d| d.remove_wire(id));
                     self.sel.wires.remove(&id);
                     ui.close();
                 }
             }
             Hit::Empty => {
-                ui.label(egui::RichText::new("Adicionar aqui").weak());
+                ui.label(egui::RichText::new(tr(ui.ctx(), "Adicionar aqui")).weak());
                 for item in PaletteItem::ALL {
-                    if ui.button(item.label()).clicked() {
+                    if ui.button(tr(ui.ctx(), item.label())).clicked() {
                         let at = self.context_world;
                         self.add_item(item, at);
                         ui.close();
@@ -665,19 +666,19 @@ impl App {
         ui.label(egui::RichText::new(node.describe()).weak());
         match &node.kind {
             NodeKind::Block { .. } => {
-                if ui.button("Editar expressão (F2)").clicked() {
+                if ui.button(tr(ui.ctx(), "Editar expressão (F2)")).clicked() {
                     self.start_editing(id);
                     ui.close();
                 }
             }
             NodeKind::Input { .. } | NodeKind::Output { .. } => {
-                if ui.button("Renomear (F2)").clicked() {
+                if ui.button(tr(ui.ctx(), "Renomear (F2)")).clicked() {
                     self.start_editing(id);
                     ui.close();
                 }
             }
             NodeKind::Sum { inputs } => {
-                if ui.button("Adicionar entrada").clicked() {
+                if ui.button(tr(ui.ctx(), "Adicionar entrada")).clicked() {
                     let used: Vec<Side> = inputs.iter().map(|i| i.side).collect();
                     let side = [Side::Left, Side::Bottom, Side::Top, Side::Right]
                         .into_iter()
@@ -691,7 +692,8 @@ impl App {
                     });
                     ui.close();
                 }
-                if inputs.len() > 1 && ui.button("Remover última entrada").clicked() {
+                if inputs.len() > 1 && ui.button(tr(ui.ctx(), "Remover última entrada")).clicked()
+                {
                     let last = inputs.len() as u8 - 1;
                     self.doc.edit(|d| {
                         d.wires.retain(|w| w.to != PortRef::new(id, last));
@@ -709,16 +711,24 @@ impl App {
                         Sign::Minus => "−",
                     };
                     ui.menu_button(
-                        format!("Entrada {} ({sign}, {})", k + 1, side_name(input.side)),
+                        format!(
+                            "{} {} ({sign}, {})",
+                            tr(ui.ctx(), "Entrada"),
+                            k + 1,
+                            tr(ui.ctx(), side_name(input.side))
+                        ),
                         |ui| {
-                            if ui.button("Trocar sinal").clicked() {
+                            if ui.button(tr(ui.ctx(), "Trocar sinal")).clicked() {
                                 self.toggle_sign(id, k as u8);
                                 ui.close();
                             }
                             ui.separator();
                             for side in [Side::Left, Side::Top, Side::Bottom, Side::Right] {
                                 if ui
-                                    .selectable_label(input.side == side, side_name(side))
+                                    .selectable_label(
+                                        input.side == side,
+                                        tr(ui.ctx(), side_name(side)),
+                                    )
                                     .clicked()
                                 {
                                     self.edit_sum(id, |ins| ins[k].side = side);
@@ -731,7 +741,9 @@ impl App {
             }
             NodeKind::Branch { .. } => {}
         }
-        if !matches!(node.kind, NodeKind::Branch { .. }) && ui.button("Espelhar (F)").clicked() {
+        if !matches!(node.kind, NodeKind::Branch { .. })
+            && ui.button(tr(ui.ctx(), "Espelhar (F)")).clicked()
+        {
             self.doc.edit(|d| {
                 if let Some(n) = d.node_mut(id) {
                     n.flipped = !n.flipped;
@@ -740,7 +752,7 @@ impl App {
             ui.close();
         }
         ui.separator();
-        if ui.button("Apagar (Del)").clicked() {
+        if ui.button(tr(ui.ctx(), "Apagar (Del)")).clicked() {
             self.doc.edit(|d| d.remove_node(id));
             self.sel.nodes.remove(&id);
             ui.close();
@@ -793,7 +805,7 @@ impl App {
                     NodeKind::Block { .. } => "Expressão do bloco",
                     _ => "Nome do sinal",
                 };
-                let resp = ui.add(edit).on_hover_text(what);
+                let resp = ui.add(edit).on_hover_text(tr(ui.ctx(), what));
                 if !ed.focus_requested {
                     resp.request_focus();
                     ed.focus_requested = true;

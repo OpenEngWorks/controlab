@@ -1,6 +1,7 @@
 //! Widgets reproducing the previous renderer's components with their computed metrics.
 use crate::icons::{self, Icon};
 use crate::theme::{Palette, Weight, mono, sans};
+use blocklab_gui::i18n::tr;
 use eframe::egui::{
     self, Color32, CornerRadius, FontId, Rect, Response, Sense, Stroke, Ui, Vec2, pos2, vec2,
 };
@@ -66,6 +67,16 @@ pub fn galley(
     color: Color32,
     spacing: f32,
 ) -> std::sync::Arc<egui::Galley> {
+    raw_galley(ui, &tr(ui.ctx(), text), font, color, spacing)
+}
+
+pub fn raw_galley(
+    ui: &Ui,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    spacing: f32,
+) -> std::sync::Arc<egui::Galley> {
     ui.fonts_mut(|f| f.layout_job(job(text, font, color, spacing)))
 }
 
@@ -78,7 +89,7 @@ pub fn ellipsized(
     spacing: f32,
     width: f32,
 ) -> std::sync::Arc<egui::Galley> {
-    let mut job = job(text, font, color, spacing);
+    let mut job = job(&tr(ui.ctx(), text), font, color, spacing);
     job.wrap = egui::text::TextWrapping {
         max_width: width,
         max_rows: 1,
@@ -89,6 +100,16 @@ pub fn ellipsized(
 }
 
 pub fn wrapped(
+    ui: &Ui,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    raw_wrapped(ui, &tr(ui.ctx(), text), font, color, width)
+}
+
+pub fn raw_wrapped(
     ui: &Ui,
     text: &str,
     font: FontId,
@@ -114,7 +135,7 @@ pub fn spaced(ui: &mut Ui, text: &str, font: FontId, color: Color32, spacing: f3
 
 /// Synthetic italic label (egui slants the regular face).
 pub fn italic(ui: &mut Ui, text: &str, font: FontId, color: Color32) -> Response {
-    let mut job = job(text, font, color, 0.0);
+    let mut job = job(&tr(ui.ctx(), text), font, color, 0.0);
     job.sections[0].format.italics = true;
     job.wrap.max_width = ui.available_width();
     let g = ui.fonts_mut(|f| f.layout_job(job));
@@ -276,7 +297,7 @@ pub fn top_bar(
     );
     let response = ui
         .interact(gear, ui.id().with("settings"), Sense::click())
-        .on_hover_text("Configurações");
+        .on_hover_text(tr(ui.ctx(), "Configurações"));
     if response.hovered() {
         fill(ui, gear, 4, p.shell_hover, Stroke::NONE);
     }
@@ -637,7 +658,7 @@ pub fn form_label(ui: &mut Ui, p: &Palette, label: &str, help: &str) {
         let g = galley(ui, "?", sans(10.0, Weight::Regular), p.muted, 0.0);
         ui.painter()
             .galley(rect.center() - g.size() / 2.0, g, p.muted);
-        response.on_hover_text(help);
+        response.on_hover_text(tr(ui.ctx(), help));
     }
 }
 
@@ -682,7 +703,11 @@ pub fn input_id(
     let mut edit = egui::TextEdit::singleline(value)
         .font(font.clone())
         .text_color(p.text)
-        .hint_text(egui::RichText::new(hint).color(p.faint).font(font))
+        .hint_text(
+            egui::RichText::new(tr(ui.ctx(), hint))
+                .color(p.faint)
+                .font(font),
+        )
         .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(
             if height > 34.0 { 14 } else { 10 },
             0,
@@ -765,7 +790,7 @@ pub fn segmented(ui: &mut Ui, p: &Palette, options: &[[String; 2]], value: &mut 
                     Weight::Medium
                 },
             );
-            let lines: Vec<String> = o[1].split(' ').map(str::to_owned).collect();
+            let lines: Vec<String> = tr(ui.ctx(), &o[1]).split(' ').map(str::to_owned).collect();
             (active, font, lines)
         })
         .collect();
@@ -1003,7 +1028,7 @@ pub fn select_with(
                 }
             }
         });
-    response.on_hover_text(label);
+    response.on_hover_text(tr(ui.ctx(), label));
     changed
 }
 
@@ -1052,7 +1077,7 @@ pub fn striped_row(ui: &mut Ui, p: &Palette, index: usize, label: &str, value: &
         value_g,
         p.text,
     );
-    response.on_hover_text(value);
+    response.on_hover_text(tr(ui.ctx(), value));
 }
 
 /// `.results-group-header`: uppercase accent caption between bordered rules.
@@ -1081,7 +1106,7 @@ pub fn empty_box(ui: &mut Ui, p: &Palette, parts: &[(&str, bool)], icon: bool, m
     let mut job = egui::text::LayoutJob::default();
     for (text, bold) in parts {
         job.append(
-            text,
+            &tr(ui.ctx(), text),
             0.0,
             egui::TextFormat {
                 font_id: sans(13.6, if *bold { Weight::Bold } else { Weight::Regular }),

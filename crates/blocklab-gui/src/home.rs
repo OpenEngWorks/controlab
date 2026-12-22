@@ -4,6 +4,7 @@
 //! As medidas seguem o protótipo (janela de 1440 × 900): barra lateral de
 //! 220 px, painel de pré-visualização de 380 px e cartões de 252 px.
 
+use crate::i18n::tr;
 use std::path::Path;
 
 use blocklab_core::diagram::{Diagram, examples};
@@ -183,6 +184,11 @@ pub(crate) fn entry(index: usize) -> &'static Entry {
         .unwrap_or(&CATALOG[0])
 }
 
+pub(crate) fn matches_labels(ctx: &egui::Context, query: &str, fields: &[&str]) -> bool {
+    let translated: Vec<_> = fields.iter().map(|field| tr(ctx, field)).collect();
+    matches(query, &[&translated.join(" ")])
+}
+
 /// Busca sem diferenciar maiúsculas nem acentos.
 pub(crate) fn matches(query: &str, fields: &[&str]) -> bool {
     let fold = |s: &str| -> String {
@@ -207,7 +213,7 @@ pub(crate) fn matches(query: &str, fields: &[&str]) -> bool {
 
 /// Texto com o canto superior esquerdo em `pos`; devolve o retângulo.
 pub(crate) fn text(p: &Painter, pos: Pos2, s: &str, font: FontId, color: Color32) -> Rect {
-    let g = p.layout_no_wrap(s.to_owned(), font, color);
+    let g = p.layout_no_wrap(tr(p.ctx(), s), font, color);
     let r = Rect::from_min_size(pos, g.size());
     p.galley(pos, g, color);
     r
@@ -215,7 +221,7 @@ pub(crate) fn text(p: &Painter, pos: Pos2, s: &str, font: FontId, color: Color32
 
 /// Texto alinhado à direita em `right`.
 pub(crate) fn text_right(p: &Painter, right: f32, top: f32, s: &str, font: FontId, color: Color32) {
-    let g = p.layout_no_wrap(s.to_owned(), font, color);
+    let g = p.layout_no_wrap(tr(p.ctx(), s), font, color);
     p.galley(pos2(right - g.size().x, top), g, color);
 }
 
@@ -230,7 +236,7 @@ pub(crate) fn paragraph(
     line_height: f32,
 ) -> f32 {
     let mut job = LayoutJob::single_section(
-        s.to_owned(),
+        tr(p.ctx(), s),
         TextFormat {
             font_id: font,
             color,
@@ -249,7 +255,7 @@ pub(crate) fn paragraph(
 pub(crate) fn section(p: &Painter, pos: Pos2, s: &str, t: &Tokens) -> Rect {
     let pos = pos + vec2(0.0, 1.0);
     let job = LayoutJob::single_section(
-        s.to_owned(),
+        tr(p.ctx(), s),
         TextFormat {
             font_id: medium(12.0),
             color: t.text_section,
@@ -629,7 +635,7 @@ impl App {
         p.text(
             button.center() + vec2(0.0, -0.5),
             Align2::CENTER_CENTER,
-            "Abrir exemplo no editor",
+            tr(p.ctx(), "Abrir exemplo no editor"),
             medium(13.0),
             t.on_accent,
         );
@@ -677,7 +683,8 @@ impl App {
                         .font(regular(13.0))
                         .text_color(t.text)
                         .hint_text(
-                            egui::RichText::new("Buscar exemplos e tutoriais").color(t.placeholder),
+                            egui::RichText::new(tr(ui.ctx(), "Buscar exemplos e tutoriais"))
+                                .color(t.placeholder),
                         )
                         .desired_width(field.width()),
                 );
@@ -959,11 +966,17 @@ impl App {
     ) -> f32 {
         let found: Vec<usize> = CATALOG
             .iter()
-            .filter(|e| matches(query, &[e.title, e.category, e.desc]))
+            .filter(|e| matches_labels(p.ctx(), query, &[e.title, e.category, e.desc]))
             .map(|e| e.index)
             .collect();
         let lessons: Vec<usize> = (0..LESSONS.len())
-            .filter(|&i| matches(query, &[LESSONS[i].title, LESSONS[i].desc, "tutorial"]))
+            .filter(|&i| {
+                matches_labels(
+                    p.ctx(),
+                    query,
+                    &[LESSONS[i].title, LESSONS[i].desc, "tutorial"],
+                )
+            })
             .collect();
         let mut y = y0;
         if found.is_empty() && lessons.is_empty() {

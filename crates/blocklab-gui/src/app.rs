@@ -1,5 +1,6 @@
 //! Estado da aplicação e o quadro principal: menus, atalhos e painéis.
 
+use crate::i18n::tr;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -431,8 +432,8 @@ impl App {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.spacing_mut().button_padding = vec2(6.0, 4.0);
             ui.spacing_mut().item_spacing.x = 6.0;
-            ui.menu_button("Arquivo", |ui| {
-                if ui.button("Tela inicial").clicked() {
+            ui.menu_button(tr(ui.ctx(), "Arquivo"), |ui| {
+                if ui.button(tr(ui.ctx(), "Tela inicial")).clicked() {
                     self.screen = Screen::Home;
                 }
                 ui.separator();
@@ -444,7 +445,10 @@ impl App {
                 ] {
                     let enabled = editor || !matches!(cmd, Command::Save | Command::SaveAs);
                     if ui
-                        .add_enabled(enabled, egui::Button::new(label).shortcut_text(shortcut))
+                        .add_enabled(
+                            enabled,
+                            egui::Button::new(tr(ui.ctx(), label)).shortcut_text(shortcut),
+                        )
                         .clicked()
                     {
                         self.commands.push(cmd);
@@ -452,52 +456,55 @@ impl App {
                 }
                 ui.separator();
                 if ui
-                    .add_enabled(editor, egui::Button::new("Exportar SVG…"))
+                    .add_enabled(editor, egui::Button::new(tr(ui.ctx(), "Exportar SVG…")))
                     .clicked()
                 {
                     self.commands.push(Command::ExportSvg);
                 }
                 if ui
-                    .add_enabled(editor, egui::Button::new("Exportar PNG…"))
+                    .add_enabled(editor, egui::Button::new(tr(ui.ctx(), "Exportar PNG…")))
                     .clicked()
                 {
                     self.commands.push(Command::ExportPng);
                 }
                 ui.separator();
                 if ui
-                    .add(egui::Button::new("Sair").shortcut_text("Ctrl+Q"))
+                    .add(egui::Button::new(tr(ui.ctx(), "Sair")).shortcut_text("Ctrl+Q"))
                     .clicked()
                 {
                     self.commands.push(Command::Quit);
                 }
             });
-            ui.menu_button("Editar", |ui| {
+            ui.menu_button(tr(ui.ctx(), "Editar"), |ui| {
                 ui.add_enabled_ui(editor, |ui| self.edit_menu(ui));
             });
-            ui.menu_button("Exibir", |ui| {
+            ui.menu_button(tr(ui.ctx(), "Exibir"), |ui| {
                 ui.add_enabled_ui(editor, |ui| self.view_menu(ui));
             });
-            ui.menu_button("Exemplos", |ui| {
+            ui.menu_button(tr(ui.ctx(), "Exemplos"), |ui| {
                 for (i, (name, _)) in examples::all().into_iter().enumerate() {
-                    if ui.button(name).clicked() {
+                    if ui.button(tr(ui.ctx(), name)).clicked() {
                         self.commands.push(Command::Example(i));
                     }
                 }
             });
-            ui.menu_button("Visualização", |ui| {
+            ui.menu_button(tr(ui.ctx(), "Visualização"), |ui| {
                 for (label, theme) in [
                     ("Modo claro", ThemePreference::Light),
                     ("Modo escuro", ThemePreference::Dark),
                     ("Seguir o sistema", ThemePreference::System),
                 ] {
-                    if ui.radio(self.prefs.theme == theme, label).clicked() {
+                    if ui
+                        .radio(self.prefs.theme == theme, tr(ui.ctx(), label))
+                        .clicked()
+                    {
                         self.set_theme(ui.ctx(), theme);
                     }
                 }
             });
-            ui.menu_button("Ajuda", |ui| {
+            ui.menu_button(tr(ui.ctx(), "Ajuda"), |ui| {
                 if ui
-                    .add(egui::Button::new("Atalhos e comandos").shortcut_text("F1"))
+                    .add(egui::Button::new(tr(ui.ctx(), "Atalhos e comandos")).shortcut_text("F1"))
                     .clicked()
                 {
                     self.show_shortcuts = true;
@@ -510,7 +517,7 @@ impl App {
         if ui
             .add_enabled(
                 self.doc.can_undo(),
-                egui::Button::new("Desfazer").shortcut_text("Ctrl+Z"),
+                egui::Button::new(tr(ui.ctx(), "Desfazer")).shortcut_text("Ctrl+Z"),
             )
             .clicked()
         {
@@ -519,7 +526,7 @@ impl App {
         if ui
             .add_enabled(
                 self.doc.can_redo(),
-                egui::Button::new("Refazer").shortcut_text("Ctrl+Shift+Z"),
+                egui::Button::new(tr(ui.ctx(), "Refazer")).shortcut_text("Ctrl+Shift+Z"),
             )
             .clicked()
         {
@@ -528,7 +535,10 @@ impl App {
         ui.separator();
         let has_sel = !self.sel.is_empty();
         if ui
-            .add_enabled(has_sel, egui::Button::new("Apagar").shortcut_text("Del"))
+            .add_enabled(
+                has_sel,
+                egui::Button::new(tr(ui.ctx(), "Apagar")).shortcut_text("Del"),
+            )
             .clicked()
         {
             self.delete_selection();
@@ -536,14 +546,14 @@ impl App {
         if ui
             .add_enabled(
                 !self.sel.nodes.is_empty(),
-                egui::Button::new("Espelhar").shortcut_text("F"),
+                egui::Button::new(tr(ui.ctx(), "Espelhar")).shortcut_text("F"),
             )
             .clicked()
         {
             self.flip_selection();
         }
         if ui
-            .add(egui::Button::new("Selecionar tudo").shortcut_text("Ctrl+A"))
+            .add(egui::Button::new(tr(ui.ctx(), "Selecionar tudo")).shortcut_text("Ctrl+A"))
             .clicked()
         {
             self.select_all();
@@ -552,28 +562,31 @@ impl App {
 
     fn view_menu(&mut self, ui: &mut egui::Ui) {
         if ui
-            .add(egui::Button::new("Ajustar à tela").shortcut_text("Ctrl+0"))
+            .add(egui::Button::new(tr(ui.ctx(), "Ajustar à tela")).shortcut_text("Ctrl+0"))
             .clicked()
         {
             self.fit_view();
         }
         if ui
-            .add(egui::Button::new("Aumentar zoom").shortcut_text("Ctrl+="))
+            .add(egui::Button::new(tr(ui.ctx(), "Aumentar zoom")).shortcut_text("Ctrl+="))
             .clicked()
         {
             let c = self.canvas_rect.center();
             self.view.zoom_at(c, 1.25);
         }
         if ui
-            .add(egui::Button::new("Diminuir zoom").shortcut_text("Ctrl+-"))
+            .add(egui::Button::new(tr(ui.ctx(), "Diminuir zoom")).shortcut_text("Ctrl+-"))
             .clicked()
         {
             let c = self.canvas_rect.center();
             self.view.zoom_at(c, 0.8);
         }
         ui.separator();
-        ui.checkbox(&mut self.show_grid, "Mostrar grade");
-        ui.checkbox(&mut self.snap, "Encaixar na grade (Alt solta)");
+        ui.checkbox(&mut self.show_grid, tr(ui.ctx(), "Mostrar grade"));
+        ui.checkbox(
+            &mut self.snap,
+            tr(ui.ctx(), "Encaixar na grade (Alt solta)"),
+        );
     }
 
     fn shortcuts_window(&mut self, ctx: &egui::Context) {
@@ -581,7 +594,7 @@ impl App {
         if self.layout.is_touch() {
             // Janela estreita e rolável: lista em vez de tabela, para caber
             // no celular.
-            egui::Window::new("Gestos e atalhos")
+            egui::Window::new(tr(ctx, "Gestos e atalhos"))
                 .open(&mut open)
                 .resizable(false)
                 .collapsible(false)
@@ -591,15 +604,15 @@ impl App {
                 .vscroll(true)
                 .show(ctx, |ui| {
                     for (k, v) in GESTURES {
-                        ui.label(egui::RichText::new(k).strong());
-                        ui.label(egui::RichText::new(v).weak());
+                        ui.label(egui::RichText::new(tr(ui.ctx(), k)).strong());
+                        ui.label(egui::RichText::new(tr(ui.ctx(), v)).weak());
                         ui.add_space(6.0);
                     }
                 });
             self.show_shortcuts = open;
             return;
         }
-        egui::Window::new("Atalhos e comandos")
+        egui::Window::new(tr(ctx, "Atalhos e comandos"))
             .open(&mut open)
             .resizable(false)
             .collapsible(false)
@@ -635,8 +648,8 @@ impl App {
                         ("Ctrl+Q", "sair"),
                         ("F1", "esta lista"),
                     ] {
-                        ui.strong(k);
-                        ui.label(v);
+                        ui.strong(tr(ui.ctx(), k));
+                        ui.label(tr(ui.ctx(), v));
                         ui.end_row();
                     }
                 });
@@ -652,14 +665,14 @@ impl App {
         ui.horizontal_centered(|ui| {
             ui.add_space(4.0);
             let d = &self.doc.diagram;
-            ui.label(format!("{} nós · {} fios", d.nodes.len(), d.wires.len()));
+            ui.label(format!("{} {} · {} {}", d.nodes.len(), tr(ui.ctx(),"nós"), d.wires.len(),tr(ui.ctx(),"fios")));
             ui.separator();
             ui.label(format!("zoom {:.0}%", self.view.zoom * 100.0));
             ui.separator();
             let now = ui.input(|i| i.time);
             if let Some((text, at)) = &self.notice
                 && now - at < 5.0 {
-                    ui.label(egui::RichText::new(text).color(ui.visuals().warn_fg_color));
+                    ui.label(egui::RichText::new(tr(ui.ctx(),text)).color(ui.visuals().warn_fg_color));
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
                     return;
                 }
@@ -670,7 +683,7 @@ impl App {
                 Interaction::Panning => "Movendo a vista",
                 Interaction::Idle => "Arraste da paleta · ligue arrastando de uma porta · clique direito para opções · Ajuda → Atalhos",
             };
-            ui.label(egui::RichText::new(hint).weak());
+            ui.label(egui::RichText::new(tr(ui.ctx(), hint)).weak());
         });
     }
 

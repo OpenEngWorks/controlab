@@ -1,6 +1,7 @@
 //! Paleta lateral: arraste um item para o canvas (ou clique para criá-lo
 //! no centro da vista).
 
+use crate::i18n::tr;
 use eframe::egui::{
     self, Align2, CornerRadius, FontId, Rect, Sense, Stroke, StrokeKind, WidgetInfo, WidgetType,
     pos2, vec2,
@@ -53,13 +54,13 @@ impl App {
         let header = !touch || ui.available_height() >= n * (56.0 + gap) + 64.0;
         if header {
             ui.add_space(6.0);
-            ui.label(egui::RichText::new("Elementos").strong());
+            ui.label(egui::RichText::new(tr(ui.ctx(), "Elementos")).strong());
             let hint = if touch {
                 "toque ou arraste"
             } else {
                 "arraste para o canvas"
             };
-            ui.label(egui::RichText::new(hint).weak().small());
+            ui.label(egui::RichText::new(tr(ui.ctx(), hint)).weak().small());
             ui.add_space(6.0);
         }
         let h = if touch {
@@ -96,7 +97,10 @@ impl App {
         resp: &egui::Response,
         item: PaletteItem,
     ) {
-        resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, item.label()));
+        let accessible_name = tr(ui.ctx(), item.label());
+        resp.widget_info(|| {
+            WidgetInfo::labeled(WidgetType::Button, true, accessible_name.as_str())
+        });
         let v = ui.visuals();
         let fg = v.text_color();
         let bg = if resp.hovered() || resp.is_pointer_button_down_on() {
@@ -184,7 +188,7 @@ impl App {
         p.text(
             rect.center() + vec2(0.0, 17.0),
             Align2::CENTER_CENTER,
-            label,
+            tr(p.ctx(), label),
             FontId::proportional(13.0),
             fg,
         );
@@ -195,9 +199,12 @@ impl App {
             self.add_item_at_center(item);
         }
         if !self.layout.is_touch() {
-            resp.clone().on_hover_text(format!(
-                "Arraste {} para o canvas (ou clique)",
-                item.label().to_lowercase()
+            resp.clone().on_hover_text(tr(
+                ui.ctx(),
+                &format!(
+                    "Arraste {} para o canvas (ou clique)",
+                    tr(ui.ctx(), item.label()).to_lowercase()
+                ),
             ));
         }
     }

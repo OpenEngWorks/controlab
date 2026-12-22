@@ -4,6 +4,7 @@
 //! (o que no computador fica no teclado e no clique direito) e o resultado
 //! num painel (tablet) ou numa folha que sobe de baixo (celular).
 
+use crate::i18n::tr;
 use std::sync::Arc;
 
 use blocklab_core::diagram::{NodeKind, examples};
@@ -31,7 +32,7 @@ const RESULT_OPEN_MIN: f32 = 1000.0;
 
 /// Texto centrado na vertical em `cy`, começando em `x`.
 pub fn text_vc(p: &Painter, x: f32, cy: f32, s: &str, font: FontId, color: Color32) -> Rect {
-    let g = p.layout_no_wrap(s.to_owned(), font, color);
+    let g = p.layout_no_wrap(tr(p.ctx(), s), font, color);
     let r = Rect::from_min_size(pos2(x, cy - g.size().y / 2.0), g.size());
     p.galley(r.min, g, color);
     r
@@ -48,7 +49,7 @@ pub fn wrapped(
     rows: usize,
 ) -> Arc<Galley> {
     let mut job = LayoutJob::single_section(
-        s.to_owned(),
+        tr(p.ctx(), s),
         TextFormat {
             font_id: font,
             color,
@@ -64,7 +65,7 @@ pub fn wrapped(
 /// Uma linha, cortada com "…" se passar de `width`.
 pub fn elided(p: &Painter, s: &str, font: FontId, color: Color32, width: f32) -> Arc<Galley> {
     let mut job = LayoutJob::single_section(
-        s.to_owned(),
+        tr(p.ctx(), s),
         TextFormat {
             font_id: font,
             color,
@@ -105,57 +106,60 @@ impl App {
                     ("Exportar SVG…", Command::ExportSvg),
                     ("Exportar PNG…", Command::ExportPng),
                 ] {
-                    if ui.button(label).clicked() {
+                    if ui.button(tr(ui.ctx(), label)).clicked() {
                         self.commands.push(cmd);
                     }
                 }
                 ui.separator();
-                if ui.button("Selecionar tudo").clicked() {
+                if ui.button(tr(ui.ctx(), "Selecionar tudo")).clicked() {
                     self.select_all();
                 }
-                ui.checkbox(&mut self.show_grid, "Mostrar grade");
-                ui.checkbox(&mut self.snap, "Encaixar na grade");
+                ui.checkbox(&mut self.show_grid, tr(ui.ctx(), "Mostrar grade"));
+                ui.checkbox(&mut self.snap, tr(ui.ctx(), "Encaixar na grade"));
                 ui.separator();
-                ui.menu_button("Exemplos", |ui| {
+                ui.menu_button(tr(ui.ctx(), "Exemplos"), |ui| {
                     touch_spacing(ui);
                     for (i, (name, _)) in examples::all().into_iter().enumerate() {
-                        if ui.button(name).clicked() {
+                        if ui.button(tr(ui.ctx(), name)).clicked() {
                             self.commands.push(Command::Example(i));
                         }
                     }
                 });
             } else {
-                if ui.button("Novo diagrama").clicked() {
+                if ui.button(tr(ui.ctx(), "Novo diagrama")).clicked() {
                     self.commands.push(Command::New);
                 }
-                if ui.button("Abrir…").clicked() {
+                if ui.button(tr(ui.ctx(), "Abrir…")).clicked() {
                     self.commands.push(Command::Open);
                 }
-                if self.opened && ui.button("Voltar ao diagrama").clicked() {
+                if self.opened && ui.button(tr(ui.ctx(), "Voltar ao diagrama")).clicked() {
                     self.screen = Screen::Editor;
                 }
                 ui.separator();
             }
-            ui.menu_button("Tema", |ui| {
+            ui.menu_button(tr(ui.ctx(), "Tema"), |ui| {
                 touch_spacing(ui);
                 for (label, theme) in [
                     ("Modo claro", ThemePreference::Light),
                     ("Modo escuro", ThemePreference::Dark),
                     ("Seguir o sistema", ThemePreference::System),
                 ] {
-                    if ui.radio(self.prefs.theme == theme, label).clicked() {
+                    if ui
+                        .radio(self.prefs.theme == theme, tr(ui.ctx(), label))
+                        .clicked()
+                    {
                         self.set_theme(ui.ctx(), theme);
                     }
                 }
             });
-            if ui.button("Gestos e atalhos").clicked() {
+            if ui.button(tr(ui.ctx(), "Gestos e atalhos")).clicked() {
                 self.show_shortcuts = true;
             }
-            if editor && ui.button("Tela inicial").clicked() {
+            if editor && ui.button(tr(ui.ctx(), "Tela inicial")).clicked() {
                 self.screen = Screen::Home;
             }
             ui.separator();
-            if ui.button("Sair").clicked() {
+            if ui.button(tr(ui.ctx(), "Sair")).clicked() {
                 self.commands.push(Command::Quit);
             }
         });
@@ -475,7 +479,7 @@ impl App {
             p.text(
                 cell.center() + vec2(0.0, 13.0),
                 Align2::CENTER_CENTER,
-                label,
+                tr(p.ctx(), label),
                 regular(11.5),
                 color,
             );

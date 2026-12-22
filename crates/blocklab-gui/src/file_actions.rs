@@ -6,6 +6,7 @@
 //! bloqueia até o usuário escolher) nunca abre com um menu desenhado por
 //! cima.
 
+use crate::i18n::tr;
 use std::path::PathBuf;
 
 use blocklab_core::diagram::{Diagram, examples};
@@ -113,7 +114,7 @@ impl App {
                     self.browse = Some(files::saved_files());
                     return;
                 }
-                let Some(path) = path.or_else(files::pick_open) else {
+                let Some(path) = path.or_else(|| files::pick_open(ctx)) else {
                     return;
                 };
                 match files::load(&path) {
@@ -140,8 +141,8 @@ impl App {
     pub fn save_as(&mut self, ctx: &egui::Context) -> bool {
         let suggested = self.doc_name().replace("sem título", "diagrama");
         match files::pick_save(
-            "Salvar diagrama",
-            "Diagrama controLAB — Diagrama de Blocos (JSON)",
+            &tr(ctx, "Salvar diagrama"),
+            &tr(ctx, "Diagrama controLAB — Diagrama de Blocos (JSON)"),
             "json",
             &suggested,
         ) {
@@ -173,7 +174,8 @@ impl App {
             ("svg", "Imagem SVG", "Exportar SVG")
         };
         let suggested = self.doc_name().replace("sem título", "diagrama");
-        let Some(path) = files::pick_save(title, filter, ext, &suggested) else {
+        let Some(path) = files::pick_save(&tr(ctx, title), &tr(ctx, filter), ext, &suggested)
+        else {
             return;
         };
         let bytes = if png {
@@ -232,7 +234,7 @@ impl App {
 
         #[cfg(not(target_os = "android"))]
         {
-            let title = self.window_title();
+            let title = tr(ctx, &self.window_title());
             if title != self.title {
                 ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
                 self.title = title;
@@ -253,20 +255,31 @@ impl App {
             let mut choice = None;
             let resp = egui::Modal::new(Id::new("salvar-alteracoes")).show(ctx, |ui| {
                 ui.set_max_width(380.0);
-                ui.heading("Salvar alterações?");
+                ui.heading(tr(ui.ctx(), "Salvar alterações?"));
                 ui.add_space(6.0);
-                ui.label(format!(
-                    "O diagrama \u{201c}{name}\u{201d} tem alterações não salvas. Salvar antes de {what}?"
-                ));
+                let message = if crate::i18n::english(ctx) {
+                    format!(
+                        "“{name}” has unsaved changes. Save before {}?",
+                        tr(ctx, what)
+                    )
+                } else {
+                    format!(
+                        "O diagrama “{name}” tem alterações não salvas. Salvar antes de {what}?"
+                    )
+                };
+                ui.label(message);
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("Salvar").strong()).clicked() {
+                    if ui
+                        .button(RichText::new(tr(ui.ctx(), "Salvar")).strong())
+                        .clicked()
+                    {
                         choice = Some(0);
                     }
-                    if ui.button("Não salvar").clicked() {
+                    if ui.button(tr(ui.ctx(), "Não salvar")).clicked() {
                         choice = Some(1);
                     }
-                    if ui.button("Cancelar").clicked() {
+                    if ui.button(tr(ui.ctx(), "Cancelar")).clicked() {
                         choice = Some(2);
                     }
                 });
@@ -297,13 +310,10 @@ impl App {
             let resp = egui::Modal::new(Id::new("abrir-lista")).show(ctx, |ui| {
                 ui.set_width((ctx.content_rect().width() - 64.0).clamp(220.0, 420.0));
                 crate::mobile::touch_spacing(ui);
-                ui.heading("Abrir diagrama");
+                ui.heading(tr(ui.ctx(), "Abrir diagrama"));
                 ui.add_space(6.0);
                 if list.is_empty() {
-                    ui.label(
-                        "Nenhum diagrama salvo ainda. Use ⋮ → Salvar no editor; os \
-                         arquivos ficam na pasta do app.",
-                    );
+                    ui.label(tr(ctx, "Nenhum diagrama salvo ainda. Use ⋮ → Salvar no editor para salvar na pasta do app."));
                 }
                 egui::ScrollArea::vertical()
                     .max_height(ctx.content_rect().height() * 0.6)
@@ -321,7 +331,7 @@ impl App {
                         }
                     });
                 ui.add_space(8.0);
-                close = ui.button("Cancelar").clicked();
+                close = ui.button(tr(ui.ctx(), "Cancelar")).clicked();
             });
             if let Some(p) = chosen {
                 // O "salvar alterações?" já foi respondido antes da lista.
@@ -335,11 +345,11 @@ impl App {
         if let Some(msg) = self.error.clone() {
             let resp = egui::Modal::new(Id::new("erro-arquivo")).show(ctx, |ui| {
                 ui.set_max_width(460.0);
-                ui.heading("Erro");
+                ui.heading(tr(ui.ctx(), "Erro"));
                 ui.add_space(6.0);
-                ui.label(msg);
+                ui.label(tr(ctx, &msg));
                 ui.add_space(10.0);
-                ui.button("OK").clicked()
+                ui.button(tr(ui.ctx(), "OK")).clicked()
             });
             if resp.inner || resp.should_close() {
                 self.error = None;

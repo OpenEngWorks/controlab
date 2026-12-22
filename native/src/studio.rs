@@ -4,6 +4,7 @@ use crate::icons;
 use crate::kit::{self, fill, galley, hline, vline};
 use crate::texfmt::list;
 use crate::theme::{Palette, Weight, mono, sans};
+use blocklab_gui::i18n::tr;
 use eframe::egui::{self, Color32, Rect, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -73,7 +74,11 @@ impl Controlab {
             .frame(egui::Frame::NONE.fill(p.header))
             .show(ui, |ui| self.studio_ribbon(ui, &p));
         egui::Panel::top("studio-folder")
-            .exact_size(33.0)
+            .exact_size(if ui.available_width() < 360.0 {
+                61.0
+            } else {
+                33.0
+            })
             .frame(egui::Frame::NONE.fill(p.surface))
             .show(ui, |ui| self.folder_bar(ui, &p));
         if self.layout.mode == crate::Mode::Tablet {
@@ -187,7 +192,7 @@ impl Controlab {
                             "Novo script",
                             true,
                         )
-                        .on_hover_text("Novo script (Ctrl+N)")
+                        .on_hover_text(tr(ui.ctx(), "Novo script (Ctrl+N)"))
                         .clicked()
                         {
                             self.new_document();
@@ -200,7 +205,7 @@ impl Controlab {
                             "Abrir",
                             true,
                         )
-                        .on_hover_text("Abrir script .m (Ctrl+O)")
+                        .on_hover_text(tr(ui.ctx(), "Abrir script .m (Ctrl+O)"))
                         .clicked()
                         {
                             self.pick(None, "open");
@@ -213,7 +218,7 @@ impl Controlab {
                             "Salvar",
                             !self.script_pending,
                         )
-                        .on_hover_text("Salvar script (Ctrl+S)")
+                        .on_hover_text(tr(ui.ctx(), "Salvar script (Ctrl+S)"))
                         .clicked()
                         {
                             self.save_document();
@@ -260,7 +265,7 @@ impl Controlab {
                             "Executar",
                             !self.script_pending,
                         )
-                        .on_hover_text("Executar script (F5)")
+                        .on_hover_text(tr(ui.ctx(), "Executar script (F5)"))
                         .clicked()
                         {
                             self.run_current();
@@ -326,10 +331,12 @@ impl Controlab {
     fn folder_bar(&mut self, ui: &mut Ui, p: &Palette) {
         let rect = ui.max_rect();
         hline(ui, rect.x_range(), rect.bottom() - 1.0, p.border);
-        let inner = rect.shrink2(vec2(12.0, 4.0));
+        let stacked = rect.width() < 360.0;
+        let inner = rect.shrink2(vec2(if stacked { 6.0 } else { 12.0 }, 4.0));
+        let controls = inner.with_max_y(inner.top() + 24.0);
         let mut child = ui.new_child(
             egui::UiBuilder::new()
-                .max_rect(inner)
+                .max_rect(controls)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         let ui = &mut child;
@@ -343,7 +350,7 @@ impl Controlab {
             18.0,
             self.history_cursor > 0,
         )
-        .on_hover_text("Voltar (Alt+←)")
+        .on_hover_text(tr(ui.ctx(), "Voltar (Alt+←)"))
         .clicked()
         {
             self.navigate_history(-1);
@@ -356,7 +363,7 @@ impl Controlab {
             18.0,
             self.history_cursor + 1 < self.history.len(),
         )
-        .on_hover_text("Avançar (Alt+→)")
+        .on_hover_text(tr(ui.ctx(), "Avançar (Alt+→)"))
         .clicked()
         {
             self.navigate_history(1);
@@ -369,7 +376,7 @@ impl Controlab {
             18.0,
             self.parent.is_some(),
         )
-        .on_hover_text("Subir um nível (Alt+↑)")
+        .on_hover_text(tr(ui.ctx(), "Subir um nível (Alt+↑)"))
         .clicked()
             && let Some(parent) = self.parent.clone()
         {
@@ -379,7 +386,7 @@ impl Controlab {
             );
         }
         if kit::icon_button(ui, p, &icons::folder_icon("select", p), size, 18.0, true)
-            .on_hover_text("Selecionar pasta")
+            .on_hover_text(tr(ui.ctx(), "Selecionar pasta"))
             .clicked()
         {
             self.pick(None, "folder");
@@ -396,9 +403,31 @@ impl Controlab {
         if !narrow {
             kit::text(ui, "Pasta atual:", sans(11.0, Weight::Regular), p.muted);
         }
-        let go_width = 26.0;
-        let width =
-            (ui.available_width() - go_width - 6.0 - if narrow { 67.0 } else { 0.0 }).max(25.0);
+        let mut second_row;
+        let ui = if stacked {
+            second_row = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(inner.with_min_y(inner.top() + 29.0))
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            &mut second_row
+        } else {
+            ui
+        };
+        let button_width = |label| {
+            galley(ui, label, sans(11.0, Weight::Regular), p.text, 0.0)
+                .size()
+                .x
+                + 22.0
+        };
+        let width = (ui.available_width()
+            - button_width("Ir")
+            - if narrow {
+                button_width("Arquivos")
+            } else {
+                0.0
+            })
+        .max(25.0);
         let (field, _) = ui.allocate_exact_size(vec2(width, 24.0), Sense::hover());
         let edit = egui::TextEdit::singleline(&mut self.folder_input)
             .font(sans(12.0, Weight::Regular))
@@ -458,7 +487,7 @@ impl Controlab {
         } else {
             &self.prefs.folder
         };
-        let g = galley(ui, path, mono(11.0, Weight::Regular), p.muted, 0.0);
+        let g = kit::raw_galley(ui, path, mono(11.0, Weight::Regular), p.muted, 0.0);
         ui.painter()
             .with_clip_rect(row.shrink2(vec2(7.0, 0.0)))
             .galley(
@@ -467,7 +496,10 @@ impl Controlab {
                 p.muted,
             );
         if response
-            .on_hover_text("Clique para selecionar outra pasta de trabalho")
+            .on_hover_text(tr(
+                ui.ctx(),
+                "Clique para selecionar outra pasta de trabalho",
+            ))
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
         {
@@ -480,7 +512,7 @@ impl Controlab {
             .font(sans(12.0, Weight::Regular))
             .text_color(p.text)
             .hint_text(
-                egui::RichText::new("Buscar nesta pasta")
+                egui::RichText::new(tr(ui.ctx(), "Buscar nesta pasta"))
                     .color(p.faint)
                     .font(sans(12.0, Weight::Regular)),
             )
@@ -548,7 +580,7 @@ impl Controlab {
                             egui::StrokeKind::Inside,
                         );
                     }
-                    let g = galley(ui, name, sans(12.0, Weight::Regular), p.text, 0.0);
+                    let g = kit::raw_galley(ui, name, sans(12.0, Weight::Regular), p.text, 0.0);
                     ui.painter().with_clip_rect(row).galley(
                         pos2(icon.right() + 8.0, row.center().y - g.size().y / 2.0),
                         g,
@@ -582,7 +614,7 @@ impl Controlab {
         kit::panel_header(ui, p, &title, true, |ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
             if view_button(ui, p, &format!("Figuras {count}"), showing)
-                .on_hover_text("Abrir figuras em novas janelas")
+                .on_hover_text(tr(ui.ctx(), "Abrir figuras em novas janelas"))
                 .clicked()
             {
                 view = Some(true);
@@ -619,8 +651,15 @@ impl Controlab {
             } else {
                 d.path.clone()
             };
-            let left = format!("{name}{}", if d.dirty() { " · Não salvo" } else { "" });
-            let g = galley(ui, &left, sans(10.0, Weight::Regular), p.muted, 0.0);
+            let left = format!(
+                "{name}{}",
+                if d.dirty() {
+                    tr(ui.ctx(), " · Não salvo")
+                } else {
+                    String::new()
+                }
+            );
+            let g = kit::raw_galley(ui, &left, sans(10.0, Weight::Regular), p.muted, 0.0);
             ui.painter().galley(
                 pos2(bar.left() + 8.0, bar.center().y - g.size().y / 2.0),
                 g,
@@ -654,7 +693,7 @@ impl Controlab {
         for (i, d) in self.documents.iter().enumerate() {
             let selected = self.active == Some(i);
             let label = format!("{}{}", d.name, if d.dirty() { " •" } else { "" });
-            let g = galley(
+            let g = kit::raw_galley(
                 ui,
                 &label,
                 sans(12.0, Weight::Regular),
@@ -687,7 +726,7 @@ impl Controlab {
             );
             let c = ui
                 .interact(close_rect, ui.id().with(("close", i)), Sense::click())
-                .on_hover_text(format!("Fechar {}", d.name));
+                .on_hover_text(tr(ui.ctx(), &format!("Fechar {}", d.name)));
             ui.painter().galley(
                 pos2(
                     close_rect.left() + 7.0,
@@ -811,7 +850,16 @@ impl Controlab {
 
     /// `ControLABFigures.render`: axes, five ticks per axis and polylines per series.
     fn figures(&mut self, ui: &mut Ui, p: &Palette) {
-        let plots = self.script_plots.clone();
+        let mut plots = self.script_plots.clone();
+        for plot in &mut plots {
+            // Keep plot(x,y) expression labels as entered by the user.
+            if plot["title"] == "Resposta ao degrau" {
+                plot["xLabel"] = tr(ui.ctx(), "Tempo (s)").into();
+            }
+            if let Some(title) = plot["title"].as_str() {
+                plot["title"] = tr(ui.ctx(), title).into();
+            }
+        }
         let mut export = None;
         let panel_height = ui.available_height();
         egui::ScrollArea::vertical().id_salt("studio-figures").auto_shrink([false, false]).show(ui, |ui| {
@@ -946,7 +994,20 @@ impl Controlab {
         // Panels shrink to their content; the console keeps the height it was given.
         ui.set_min_height(ui.available_height());
         ui.spacing_mut().item_spacing.y = 0.0;
+        let offer_examples = self.documents.is_empty() && self.examples_banner;
+        let compact_examples = offer_examples && ui.available_height() < 205.0;
         kit::panel_header(ui, p, "Command Window", true, |ui| {
+            if compact_examples {
+                ui.menu_button(tr(ui.ctx(), "Exemplos"), |ui| {
+                    for (i, (name, ..)) in EXAMPLES.iter().enumerate() {
+                        if ui.button(tr(ui.ctx(), name)).clicked() {
+                            self.open_example(i);
+                            ui.close();
+                        }
+                    }
+                });
+                return;
+            }
             kit::text(
                 ui,
                 if self.layout.css_width.min(ui.ctx().content_rect().width()) < 400.0 {
@@ -958,7 +1019,7 @@ impl Controlab {
                 p.muted,
             );
         });
-        if self.documents.is_empty() && self.examples_banner {
+        if offer_examples && !compact_examples {
             self.examples_banner(ui, p);
         }
         // As in MATLAB, the `>>` prompt is the last line of the output and scrolls with it;
@@ -970,6 +1031,7 @@ impl Controlab {
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt("console-logs")
+                    .min_scrolled_height(0.0)
                     .auto_shrink([false, false])
                     .stick_to_bottom(true)
                     .show(ui, |ui| {
@@ -979,6 +1041,13 @@ impl Controlab {
                                 "error" => p.error,
                                 "cmd" => p.muted,
                                 _ => p.text,
+                            };
+                            let localized;
+                            let text = if matches!(*kind, "info" | "error") {
+                                localized = tr(ui.ctx(), text);
+                                &localized
+                            } else {
+                                text
                             };
                             let mut job = kit::job(text, mono(12.0, Weight::Regular), color, 0.0);
                             job.wrap.max_width = ui.available_width();
@@ -1010,7 +1079,7 @@ impl Controlab {
                 .font(mono(12.0, Weight::Regular))
                 .text_color(p.text)
                 .hint_text(
-                    egui::RichText::new("digite um comando")
+                    egui::RichText::new(tr(ui.ctx(), "digite um comando"))
                         .color(p.faint)
                         .font(mono(12.0, Weight::Regular)),
                 )
@@ -1082,7 +1151,7 @@ impl Controlab {
         );
         let response = ui
             .interact(close, ui.id().with("examples-banner-close"), Sense::click())
-            .on_hover_text("Fechar");
+            .on_hover_text(tr(ui.ctx(), "Fechar"));
         if response.hovered() {
             fill(ui, close, 3, p.inset, Stroke::NONE);
         }
@@ -1111,7 +1180,7 @@ impl Controlab {
         let mut clear = false;
         kit::panel_header(ui, p, "Variáveis", true, |ui| {
             if kit::link_button(ui, p, "Limpar")
-                .on_hover_text("Limpar variáveis do workspace")
+                .on_hover_text(tr(ui.ctx(), "Limpar variáveis do workspace"))
                 .clicked()
             {
                 clear = true;
@@ -1144,7 +1213,7 @@ impl Controlab {
                     }
                     hline(ui, row.x_range(), row.bottom() - 1.0, p.border);
                     let name_w = ((row.width() - 21.0) * 0.375).max(50.0);
-                    let g = galley(ui, name, mono(11.0, Weight::Regular), p.text, 0.0);
+                    let g = kit::raw_galley(ui, name, mono(11.0, Weight::Regular), p.text, 0.0);
                     ui.painter()
                         .with_clip_rect(Rect::from_min_size(
                             row.min,
@@ -1155,7 +1224,7 @@ impl Controlab {
                             g,
                             p.text,
                         );
-                    let g = galley(ui, value, mono(11.0, Weight::Regular), p.muted, 0.0);
+                    let g = kit::raw_galley(ui, value, mono(11.0, Weight::Regular), p.muted, 0.0);
                     ui.painter().with_clip_rect(row.shrink(1.0)).galley(
                         pos2(
                             row.left() + 14.0 + name_w,
@@ -1182,7 +1251,7 @@ impl Controlab {
         let mut clear_recent = false;
         kit::panel_header(ui, p, "Recentes", true, |ui| {
             if kit::link_button(ui, p, "Limpar")
-                .on_hover_text("Limpar histórico recente")
+                .on_hover_text(tr(ui.ctx(), "Limpar histórico recente"))
                 .clicked()
             {
                 clear_recent = true;
@@ -1203,7 +1272,7 @@ impl Controlab {
                 for (i, r) in self.prefs.recents.iter().take(8).enumerate() {
                     let time = relative_time(r.timestamp);
                     let tg = galley(ui, &time, sans(12.5, Weight::Regular), p.muted, 0.0);
-                    let ng = kit::wrapped(
+                    let ng = kit::raw_wrapped(
                         ui,
                         &r.name,
                         mono(13.0, Weight::Regular),

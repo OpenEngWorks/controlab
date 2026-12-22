@@ -114,6 +114,7 @@ struct Preferences {
     /// `light`, `dark` or `system`, as `appearance.js`.
     theme: String,
     scale: u32,
+    language: String,
     folder: String,
     recents: Vec<Recent>,
     #[serde(default = "default_auto_check_updates")]
@@ -128,6 +129,7 @@ impl Default for Preferences {
             light: false,
             theme: String::new(),
             scale: 0,
+            language: "pt-BR".into(),
             folder: String::new(),
             recents: Vec::new(),
             auto_check_updates: true,
@@ -170,6 +172,9 @@ pub struct Preview {
 
 struct Analysis {
     revision: u64,
+    // Snapshot of the submitted parameters, independent of subsequent edits.
+    last_request: Option<Value>,
+    refreshing_language: bool,
     values: BTreeMap<String, String>,
     result: Value,
     figures: Vec<(String, String, egui::TextureHandle)>,
@@ -189,6 +194,8 @@ impl Analysis {
     fn new(module: &Module) -> Self {
         Self {
             revision: 0,
+            last_request: None,
+            refreshing_language: false,
             values: module.defaults(),
             result: Value::Null,
             figures: vec![],
@@ -413,6 +420,10 @@ impl Controlab {
             0 => 100,
             scale => scale.clamp(80, 150),
         };
+        if prefs.language != "en" {
+            prefs.language = "pt-BR".into();
+        }
+        Self::apply_language(&ctx, &prefs.language);
         let analyses = schema
             .iter()
             .map(|(id, m)| (id.clone(), Analysis::new(m)))
@@ -661,7 +672,48 @@ impl Controlab {
         self.toast = Some((text.into(), kind, self.now + TOAST_SECONDS));
     }
 
-    fn send(&mut self, tag: &str, payload: Value) {
+    fn apply_language(ctx: &egui::Context, language: &str) {
+        blocklab_gui::i18n::set_english(ctx, language == "en");
+        #[cfg(not(target_os = "android"))]
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(blocklab_gui::i18n::tr(
+            ctx,
+            "ControLAB - Sistemas de Controle",
+        )));
+    }
+
+    fn change_language(&mut self, ctx: &egui::Context, language: String) {
+        if self.prefs.language == language {
+            return;
+        }
+        Self::apply_language(ctx, &language);
+        self.prefs.language = language;
+        self.save_preferences();
+
+        // The engine also draws localized labels inside PNG/SVG figures. Regenerate
+        // only submitted analyses, never execute a script or submit unsaved edits.
+        for id in ORDER {
+            let a = self.analyses.get_mut(id).unwrap();
+            let Some(request) = a.last_request.clone() else {
+                continue;
+            };
+            if !a.pending && a.result.is_null() && a.error.is_empty() {
+                continue;
+            }
+            a.refreshing_language |= !a.pending;
+            a.revision += 1;
+            a.pending = true;
+            a.figures.clear();
+            a.result = Value::Null;
+            a.error.clear();
+            let tag = format!("{id}@{}", a.revision);
+            self.send(&tag, request);
+        }
+    }
+
+    fn send(&mut self, tag: &str, mut payload: Value) {
+        if tag.starts_with("preview:") || tag.contains('@') {
+            payload["language"] = json!(self.prefs.language);
+        }
         if let Err(error) = self.backend.submit(tag.into(), payload) {
             if tag == "formulas" {
                 // Formulas keep their readable text; this is not a calculation failure.
@@ -712,7 +764,6 @@ impl Controlab {
         match module.payload(&a.values, self.light) {
             Ok(mut payload) => {
                 payload["response_type"] = json!(a.response);
-                payload["language"] = json!("pt-BR");
                 if id == "controllers" {
                     payload["verify_requirements"] = json!(true);
                 }
@@ -722,6 +773,8 @@ impl Controlab {
                 payload["dpi"] = json!(100);
                 let a = self.analyses.get_mut(id).unwrap();
                 a.pending = true;
+                a.last_request = Some(payload.clone());
+                a.refreshing_language = false;
                 a.error.clear();
                 a.mobile_tab = 1;
                 a.revision += 1;
@@ -806,6 +859,7 @@ impl Controlab {
         let title = self.schema[tag].title.clone();
         let a = self.analyses.get_mut(tag).unwrap();
         a.pending = false;
+        let refreshing = std::mem::take(&mut a.refreshing_language);
         if !success {
             a.error = error.clone();
             let message = if tag == "routh" {
@@ -818,9 +872,12 @@ impl Controlab {
         }
         a.error.clear();
         a.figures = results::plots(ctx, tag, &reply);
+        a.result = reply;
+        if refreshing {
+            return;
+        }
         a.zoom = 1.0;
         a.pan = egui::Vec2::ZERO;
-        a.result = reply;
         let expr = a.values.get(field).cloned().unwrap_or_default();
         let requirements_failed = tag == "controllers"
             && a.result["details"]["verification"]["requirements_passed"].as_bool() == Some(false);
@@ -830,6 +887,9 @@ impl Controlab {
             "controllers" if requirements_failed => {
                 "Controlador calculado, mas especificações obrigatórias não foram atendidas."
                     .to_owned()
+            }
+            _ if self.prefs.language == "en" => {
+                format!("{} complete.", blocklab_gui::i18n::tr(ctx, &title))
             }
             _ => format!("{title} concluída."),
         };
@@ -1033,7 +1093,11 @@ impl Controlab {
     fn new_document(&mut self) {
         let next = self.documents.len() + 1;
         self.documents.push(Document {
-            name: format!("Sem título {next}.m"),
+            name: if self.prefs.language == "en" {
+                format!("Untitled {next}.m")
+            } else {
+                format!("Sem título {next}.m")
+            },
             ..Default::default()
         });
         self.active = Some(self.documents.len() - 1);
@@ -1097,7 +1161,15 @@ impl Controlab {
         let folder = std::path::Path::new(&self.prefs.folder).to_path_buf();
         match command {
             "clear" => self.clear_workspace(),
-            "help" | "ajuda" => self.log(HELP.trim_end().into(), "output"),
+            "help" | "ajuda" => self.log(
+                if self.prefs.language == "en" {
+                    HELP_EN
+                } else {
+                    HELP.trim_end()
+                }
+                .into(),
+                "output",
+            ),
             "pwd" => self.log(self.prefs.folder.clone(), "output"),
             "ls" | "dir" => {
                 let names: Vec<&str> = texfmt::list(&self.files)
@@ -1175,15 +1247,30 @@ impl Controlab {
         {
             let slot = self.picked.clone();
             let folder = self.prefs.folder.clone();
+            let english = self.prefs.language == "en";
             std::thread::spawn(move || {
                 let dialog = rfd::FileDialog::new().set_directory(&folder);
                 let choice = match kind {
                     "open" => dialog
-                        .add_filter("Script MATLAB", &["m"])
+                        .add_filter(
+                            if english {
+                                "MATLAB script"
+                            } else {
+                                "Script MATLAB"
+                            },
+                            &["m"],
+                        )
                         .pick_file()
                         .map(Picked::Open),
                     "save" => dialog
-                        .add_filter("Script MATLAB", &["m"])
+                        .add_filter(
+                            if english {
+                                "MATLAB script"
+                            } else {
+                                "Script MATLAB"
+                            },
+                            &["m"],
+                        )
                         .set_file_name(name.unwrap_or_default())
                         .save_file()
                         .map(|p| {
@@ -1194,9 +1281,16 @@ impl Controlab {
                     format => {
                         let svg = format == "svg";
                         let (label, ext) = if svg {
-                            ("Gráfico Vetorial SVG", "svg")
+                            (
+                                if english {
+                                    "SVG vector plot"
+                                } else {
+                                    "Gráfico Vetorial SVG"
+                                },
+                                "svg",
+                            )
                         } else {
-                            ("Imagem PNG", "png")
+                            (if english { "PNG image" } else { "Imagem PNG" }, "png")
                         };
                         dialog
                             .add_filter(label, &[ext])
@@ -1329,7 +1423,7 @@ impl Controlab {
     }
 
     fn save_preferences(&self) {
-        if std::env::var_os("CONTROLAB_SCREENSHOT").is_some() {
+        if cfg!(test) || std::env::var_os("CONTROLAB_SCREENSHOT").is_some() {
             return;
         }
         if let Some(p) = preferences_path() {
@@ -1554,7 +1648,10 @@ impl eframe::App for Controlab {
                 ctx.show_viewport_immediate(
                     egui::ViewportId::from_hash_of("block-diagram"),
                     egui::ViewportBuilder::default()
-                        .with_title("controLAB — Diagrama de Blocos")
+                        .with_title(blocklab_gui::i18n::tr(
+                            &ctx,
+                            "controLAB — Diagrama de Blocos",
+                        ))
                         .with_inner_size([1100.0, 760.0]),
                     |ctx, _| {
                         egui::CentralPanel::default().show(ctx, |ui| {
@@ -1641,6 +1738,14 @@ impl eframe::App for Controlab {
         self.save_preferences();
     }
 }
+
+const HELP_EN: &str = "ControLAB · .m scripts
+F5 to run · Ctrl+S to save · Ctrl+O to open · Ctrl+N for a new script
+Example: A=[1 2;3 4]; disp(A*A)
+Plots: x=0:0.1:6; plot(x,sin(x))
+Control: G=tf([1],[1 2 1]); step(G)
+Command Window: clear, clc, whos, pwd, ls, cd <folder>, run('file.m')
+The interpreter supports a subset of MATLAB. User-defined functions and control flow are unavailable.";
 
 const HELP: &str = "Scripts .m · ControLAB\n\
 F5: executar · Ctrl+S: salvar · Ctrl+O: abrir · Ctrl+N: novo script\n\

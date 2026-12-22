@@ -528,6 +528,7 @@ dependencies = [
  "png",
  "resvg",
  "rfd",
+ "serde_json",
  "winit",
 ]
 

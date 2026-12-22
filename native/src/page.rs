@@ -552,6 +552,8 @@ impl Controlab {
                 let a = self.analyses.get_mut(id).unwrap();
                 a.revision += 1;
                 a.result = serde_json::Value::Null;
+                a.last_request = None;
+                a.refreshing_language = false;
                 a.figures.clear();
                 a.error.clear();
                 a.pending = false;
