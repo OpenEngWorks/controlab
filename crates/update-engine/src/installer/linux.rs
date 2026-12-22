@@ -323,7 +323,7 @@ pub fn parse_appimage_swap_args(args: &[String]) -> Result<Option<AppImageSwapRe
 /// automatically on any verification, copy, permission or relaunch error.
 pub fn execute_appimage_swap(req: &AppImageSwapRequest) -> Result<(), String> {
     if let Some(pid) = req.old_pid {
-        wait_for_pid_exit(pid, req.wait_timeout);
+        wait_for_pid_exit(pid, req.wait_timeout)?;
     }
 
     // 1. Verify integrity of the new AppImage before touching the existing one.
@@ -403,13 +403,16 @@ pub fn execute_appimage_swap(req: &AppImageSwapRequest) -> Result<(), String> {
     Ok(())
 }
 
-fn wait_for_pid_exit(pid: u32, timeout: Duration) {
+fn wait_for_pid_exit(pid: u32, timeout: Duration) -> Result<(), String> {
     let proc_dir = PathBuf::from(format!("/proc/{pid}"));
     let start = Instant::now();
-    while start.elapsed() < timeout {
-        if !proc_dir.exists() {
-            return;
+    while proc_dir.exists() {
+        if start.elapsed() >= timeout {
+            return Err(
+                "O ControLAB ainda está aberto. A AppImage original foi preservada.".into(),
+            );
         }
         thread::sleep(Duration::from_millis(100));
     }
+    Ok(())
 }

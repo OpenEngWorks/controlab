@@ -43,6 +43,15 @@ jobs:
           fi
           echo "Tag validada: $GITHUB_REF_NAME"
 
+      - name: Exigir chave pública antes de compilar os instaladores oficiais
+        env:
+          CONTROLAB_UPDATER_PUBLIC_KEYS: ${{ vars.CONTROLAB_UPDATER_PUBLIC_KEYS }}
+        run: |
+          if [[ -z "${CONTROLAB_UPDATER_PUBLIC_KEYS//[[:space:]]/}" ]]; then
+            echo "::error::Configure CONTROLAB_UPDATER_PUBLIC_KEYS no repositório antes da tag. Sem a chave, os aplicativos não podem autenticar atualizações futuras."
+            exit 1
+          fi
+
       - name: Impedir sobrescrita silenciosa de release já publicada
         env:
           GH_TOKEN: ${{ github.token }}
@@ -185,14 +194,32 @@ jobs:
       - name: Gerar instalador Windows (.exe)
         run: cargo xtask installers nsis --bundle dist/native/controlab --output release
 
-      - name: Verificar instalação silenciosa
+      - name: Verificar instalação, atualização silenciosa e reinício pelo NSIS
         shell: pwsh
         run: |
           $installer = Get-ChildItem release\ControLAB-*.exe | Select-Object -First 1
-          $target = Join-Path $env:RUNNER_TEMP 'ControLAB'
+          $target = Join-Path $env:RUNNER_TEMP 'ControLAB Test'
           Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$target" -Wait
           cargo xtask validate-bundle $target
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $userFile = Join-Path $target 'projeto.m'
+          Set-Content $userFile 'K=12;'
+          # Use the production NSIS script with a headless relaunch probe in place of the GUI.
+          $probe = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'update-probe')
+          $src = Join-Path $env:RUNNER_TEMP 'probe.rs'
+          'fn main() { std::fs::write(std::env::current_exe().unwrap().with_extension("started"), "ok").unwrap(); }' | Set-Content $src
+          rustc $src -o (Join-Path $probe 'controlab.exe')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:CONTROLAB_NSIS_PROBE = Join-Path $env:RUNNER_TEMP 'update.exe'
+          $env:CONTROLAB_NSIS_TARGET = $target
+          makensis /V2 /DVERSION=1.2.0 "/DSOURCE_DIR=$probe" "/DICON=$PWD\packaging\icons\icon.ico" "/DLICENSE=$PWD\LICENSE" "/DOUTFILE=$env:CONTROLAB_NSIS_PROBE" packaging\windows\controlab.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --release -p controlab-updater --test updater_suite -- --include-ignored
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $marker = Join-Path $target 'controlab.started'
+          for ($i = 0; $i -lt 60 -and !(Test-Path $marker); $i++) { Start-Sleep -Milliseconds 500 }
+          if (!(Test-Path $marker)) { throw 'NSIS did not relaunch ControLAB at the original path' }
+          if ((Get-Content $userFile) -ne 'K=12;') { throw 'Update modified the user script' }
           Start-Process -FilePath (Join-Path $target 'uninstall.exe') -ArgumentList '/S' -Wait
 
       - uses: actions/upload-artifact@v4

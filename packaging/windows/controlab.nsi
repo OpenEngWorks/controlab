@@ -70,10 +70,15 @@ Function WaitForPreviousInstance
   StrCmp $WaitPid "" done
   ; Wait up to 15 seconds (30 * 500ms) for the previous process PID to exit cleanly.
   ; SYNCHRONIZE (0x00100000) handle allows WaitForSingleObject without elevating privileges.
-  System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i $WaitPid) p .r0'
+  StrCpy $2 $WaitPid
+  System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i r2) p .r0'
   IntCmp $0 0 done
   System::Call 'kernel32::WaitForSingleObject(p r0, i 15000) i .r1'
   System::Call 'kernel32::CloseHandle(p r0)'
+  IntCmp $1 0 done
+  ; Timeout or failed wait. Keep the running installation intact.
+  SetErrorLevel 1
+  Abort
 done:
 FunctionEnd
 

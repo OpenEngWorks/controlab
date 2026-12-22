@@ -6,7 +6,7 @@
 //! relaunches ControLAB, and NEVER attempts to bypass Windows UAC.
 
 use crate::installer::InstallOutcome;
-use crate::platform::EnvironmentInfo;
+use crate::platform::{EnvironmentInfo, InstallFormat};
 use crate::state::UpdateError;
 use std::fs;
 use std::path::Path;
@@ -14,15 +14,17 @@ use std::process::Command;
 
 /// Builds the NSIS command arguments deterministically (independently testable on all platforms).
 pub fn build_nsis_args(pid: u32, install_dir: Option<&Path>) -> Vec<String> {
-    let mut args = vec![format!("/WAITPID={pid}"), "/RELAUNCH".to_owned()];
-    // NSIS requires `/D=<path>` to be the very last argument and unquoted.
-    if let Some(dir) = install_dir {
-        let text = dir.to_string_lossy();
-        if !text.is_empty() && !text.contains('\n') && !text.contains('\r') {
-            args.push(format!("/D={text}"));
+    let wait = format!("/WAITPID={pid}");
+    // Only replace a known installation. A portable executable may live in Downloads.
+    if let Some(dir) = install_dir.and_then(Path::to_str) {
+        let dir = dir.strip_prefix(r"\\?\").unwrap_or(dir);
+        if matches!(dir.as_bytes(), [drive, b':', b'\\', _, ..] if drive.is_ascii_alphabetic())
+            && !dir.contains(['\n', '\r', '"', '/'])
+        {
+            return vec!["/S".into(), wait, "/RELAUNCH".into(), format!("/D={dir}")];
         }
     }
-    args
+    vec![wait]
 }
 
 /// Launches the verified Windows NSIS installer and signals the app to save and exit cleanly.
@@ -42,9 +44,22 @@ pub fn install_windows(
         ));
     }
 
-    let args = build_nsis_args(std::process::id(), env.install_dir.as_deref());
+    let dir = env
+        .install_dir
+        .as_deref()
+        .filter(|_| env.install_format == InstallFormat::WindowsNsis);
+    let args = build_nsis_args(std::process::id(), dir);
     let mut cmd = Command::new(&canonical);
-    cmd.args(&args);
+    for arg in &args {
+        // NSIS consumes the entire *unquoted* remainder of the command line after /D=.
+        #[cfg(windows)]
+        if arg.starts_with("/D=") {
+            use std::os::windows::process::CommandExt;
+            cmd.raw_arg(arg);
+            continue;
+        }
+        cmd.arg(arg);
+    }
 
     cmd.spawn().map_err(|err| {
         UpdateError::InstallFailed(format!(
@@ -53,6 +68,8 @@ pub fn install_windows(
     })?;
 
     Ok(InstallOutcome::ExitForExternalUpdate {
-        message: "Instalador NSIS iniciado. O ControLAB será encerrado para concluir a atualização e reiniciar automaticamente.".into(),
+        message:
+            "Instalador NSIS iniciado. O ControLAB será encerrado para concluir a atualização."
+                .into(),
     })
 }

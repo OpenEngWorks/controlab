@@ -550,7 +550,19 @@ impl Controlab {
         update: controlab_updater::AvailableUpdate,
         auto_install: bool,
     ) {
+        if auto_install && !self.prepare_update_install() {
+            return;
+        }
         if let Some(ref updater) = self.updater {
+            if auto_install {
+                self.updater_state = controlab_updater::UpdaterState::Downloading {
+                    total_bytes: update.artifact.as_ref().map_or(0, |a| a.size),
+                    update: Box::new(update.clone()),
+                    downloaded_bytes: 0,
+                    speed_bps: 0,
+                    auto_install,
+                };
+            }
             updater.download(update, auto_install);
         }
     }
@@ -562,8 +574,15 @@ impl Controlab {
         integrity: controlab_updater::IntegrityStatus,
         signature: controlab_updater::SignatureStatus,
     ) {
-        self.save_preferences();
+        if !self.prepare_update_install() {
+            return;
+        }
         if let Some(ref updater) = self.updater {
+            self.updater_state = controlab_updater::UpdaterState::Installing {
+                update: Box::new(update.clone()),
+                file_path: file_path.clone(),
+                message: "Preparando e iniciando o instalador nativo...".into(),
+            };
             updater.install(update, file_path, integrity, signature);
         }
     }
@@ -582,14 +601,44 @@ impl Controlab {
                 .is_some_and(blocklab_gui::app::App::is_dirty)
     }
 
-    pub(crate) fn request_restart(&mut self, ctx: &egui::Context) {
+    fn prepare_update_install(&mut self) -> bool {
+        if self.has_unsaved_work() {
+            self.toast(
+                "Salve os scripts e diagramas modificados antes de continuar.",
+                ToastKind::Error,
+            );
+            return false;
+        }
         self.save_preferences();
+        true
+    }
+
+    fn installing_update(&self) -> bool {
+        use controlab_updater::UpdaterState;
+        matches!(
+            self.updater_state,
+            UpdaterState::Downloading {
+                auto_install: true,
+                ..
+            } | UpdaterState::Verifying {
+                auto_install: true,
+                ..
+            } | UpdaterState::Installing { .. }
+        )
+    }
+
+    pub(crate) fn request_restart(&mut self, ctx: &egui::Context) {
+        if !self.prepare_update_install() {
+            return;
+        }
         #[cfg(not(target_os = "android"))]
         {
             let target = self
                 .updater_env
                 .appimage_path
                 .clone()
+                // After an RPM/DEB replacement /proc/self/exe can point to a deleted inode.
+                .or_else(|| self.updater_env.current_exe.clone())
                 .or_else(|| std::env::current_exe().ok());
             if let Some(exe) = target {
                 if let Err(err) = std::process::Command::new(&exe).spawn() {
@@ -632,7 +681,17 @@ impl Controlab {
                             ToastKind::Info,
                         );
                     }
+                    let restart = matches!(
+                        next,
+                        controlab_updater::UpdaterState::Completed {
+                            restart_required: true,
+                            ..
+                        }
+                    );
                     self.updater_state = next;
+                    if restart {
+                        self.request_restart(ctx);
+                    }
                 }
                 controlab_updater::UpdateEvent::CacheUpdated(cache) => {
                     self.prefs.last_update_check_unix = cache.checked_at_unix;
@@ -1567,10 +1626,21 @@ impl eframe::App for Controlab {
         }
         self.poll(&ctx);
         self.poll_updater(&ctx);
-        self.apply_picked();
+        // An external installer may close the app at any time after confirmation.
+        // Keep the progress and cancellation controls accessible, but pause editors.
+        let installing = self.installing_update();
+        if installing {
+            self.settings = true;
+            ui.disable();
+        } else {
+            self.apply_picked();
+        }
         self.now = ctx.input(|i| i.time);
         self.schedule_previews();
-        if self.in_app() && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter)) {
+        if !installing
+            && self.in_app()
+            && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter))
+        {
             let page = self.page.clone();
             self.calculate(&page, 1080.0);
         }
@@ -1603,7 +1673,7 @@ impl eframe::App for Controlab {
             self.block_exit_requested = true;
             ctx.request_repaint();
         }
-        if self.block_open {
+        if self.block_open && !installing {
             let editor = self.block_editor.get_or_insert_with(|| {
                 let mut app = blocklab_gui::app::App::new(
                     &ctx,
