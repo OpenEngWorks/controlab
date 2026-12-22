@@ -228,8 +228,18 @@ impl Matrix {
             .unwrap_or_else(|| execution::collect(self.data.len(), |_| 0.).map(Arc::new))?;
         Ok(out)
     }
-    pub fn logical(&self) -> Result<Self> {
+    pub(crate) fn require_logical_input(&self) -> Result<()> {
         self.require_real()?;
+        execution::checkpoint(self.data.len() as u64)?;
+        if self.data.iter().any(|x| x.is_nan()) {
+            return Err(NumericError::semantic(
+                "NaN não pode ser convertido para logical".into(),
+            ));
+        }
+        Ok(())
+    }
+    pub fn logical(&self) -> Result<Self> {
+        self.require_logical_input()?;
         let mut out = self.real();
         out.data = Arc::new(execution::collect(self.data.len(), |i| {
             if self.data[i] != 0. { 1. } else { 0. }
@@ -336,7 +346,7 @@ impl Matrix {
     fn scatter_inner(&mut self, indices: &[usize], rhs: &Self) -> Result<()> {
         execution::checkpoint(0)?;
         if self.dtype == DataType::Logical {
-            rhs.require_real()?;
+            rhs.require_logical_input()?;
         }
         if indices.iter().any(|&i| i >= self.data.len())
             || (!rhs.is_scalar() && indices.len() != rhs.data.len())

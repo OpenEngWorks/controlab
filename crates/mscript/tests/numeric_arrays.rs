@@ -79,7 +79,8 @@ fn complex_storage_projection_normalization_and_matrix_arithmetic() {
 }
 #[test]
 fn logical_type_and_complex_assignment_guards_preserve_old_values() {
-    let mut a = Array::new(1, 3, vec![0., 1., f64::NAN])
+    assert!(Array::scalar(f64::NAN).logical().is_err());
+    let mut a = Array::new(1, 3, vec![0., 1., -2.])
         .unwrap()
         .logical()
         .unwrap();

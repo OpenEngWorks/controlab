@@ -68,12 +68,41 @@ impl Complex {
             -self.re.sin() * self.im.sinh(),
         )
     }
+    pub fn tan(self) -> Self {
+        if self.im == 0. {
+            return Self::new(self.re.tan(), 0.);
+        }
+        if self.im.abs() < 20. {
+            return self.sin() / self.cos();
+        }
+        // Scale the double-angle identity by exp(-2|y|) to avoid inf/inf.
+        let e = (-2. * self.im.abs()).exp();
+        let d = 1. + e * e + 2. * e * (2. * self.re).cos();
+        Self::new(
+            2. * e * (2. * self.re).sin() / d,
+            (1. - e * e).copysign(self.im) / d,
+        )
+    }
     pub fn pow(self, rhs: Self) -> Self {
         if self.im == 0. && rhs.im == 0. && (self.re >= 0. || rhs.re.fract() == 0.) {
             return Self::new(self.re.powf(rhs.re), 0.);
         }
-        if rhs.im == 0. && rhs.re == 0. {
-            return Self::new(1., 0.);
+        // Integer powers must not introduce a spurious imaginary component
+        // through exp(k*log(z)), e.g. i^2 should be the real scalar -1.
+        if rhs.im == 0. && rhs.re.fract() == 0. && rhs.re.abs() <= 1024. {
+            let mut result = Self::new(1., 0.);
+            let mut base = if rhs.re < 0. { result / self } else { self };
+            let mut n = rhs.re.abs() as u32;
+            while n != 0 {
+                if n & 1 != 0 {
+                    result = result * base;
+                }
+                n >>= 1;
+                if n > 0 {
+                    base = base * base;
+                }
+            }
+            return result;
         }
         (rhs * self.log()).exp()
     }
@@ -113,6 +142,10 @@ impl Div for Complex {
     fn div(self, b: Self) -> Self {
         if self.im == 0. && b.im == 0. {
             return Self::new(self.re / b.re, 0.);
+        }
+        if b.im == 0. {
+            let divide = |v: f64| if v == 0. && b.re == 0. { 0. } else { v / b.re };
+            return Self::new(divide(self.re), divide(self.im));
         }
         // Normalize the divisor first, avoiding squaring its magnitude.
         let scale = b.re.abs().max(b.im.abs());

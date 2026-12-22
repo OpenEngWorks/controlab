@@ -28,6 +28,12 @@ fn compare_control_against_local_matlab() {
         "dcgain(pid(2))",
         "dcgain(pid(0,3))",
         "dcgain(tf([1 0],[1 0]))",
+        "s=tf('s'); step(2/(s^2+12*s+20.02),0:0.01:5)",
+        "s=tf('s'); step(feedback(60*(s/5+1)/(s*(s/0.4+1)*(s+1)),1),0:0.01:3)",
+        "s=tf('s'); step(feedback(30*(s+1)/((s+0.1)*(s-2)*(s+8)),1),0:0.01:5)",
+        "s=tf('s'); step(feedback(0.1*(s+0.1)/((s+5)*(s^2+4)),1),0:0.01:10)",
+        "s=tf('s'); step(feedback((10*s+1)/((s+1)*(s/3.16+1)^2*(s/10+1)),1),0:0.005:5)",
+        "s=tf('s'); step(-2/(s+1),0:0.05:10)",
     ];
     let dir =
         std::env::temp_dir().join(format!("mscript-control-reference-{}", std::process::id()));
