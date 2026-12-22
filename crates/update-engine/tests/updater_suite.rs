@@ -1043,6 +1043,17 @@ fn appimage_swap_replaces_safely_and_rolls_back_on_failure() {
     assert_eq!(fs::read(&target).unwrap(), old_bytes);
 
     // 3. Valid swap atomically replaces target, preserves +x and removes backup.
+    #[cfg(target_os = "linux")]
+    {
+        let busy = AppImageSwapRequest {
+            old_pid: Some(std::process::id()),
+            expected_sha256: new_sha.clone(),
+            wait_timeout: Duration::ZERO,
+            ..bad_req.clone()
+        };
+        assert!(execute_appimage_swap(&busy).is_err());
+        assert_eq!(fs::read(&target).unwrap(), old_bytes);
+    }
     let ok_req = AppImageSwapRequest {
         old_pid: None,
         target_path: target.clone(),
@@ -1077,16 +1088,42 @@ fn appimage_swap_replaces_safely_and_rolls_back_on_failure() {
 fn windows_nsis_args_preserve_install_dir_last_and_waitpid() {
     let args = build_nsis_args(
         4321,
-        Some(Path::new(r"C:\Users\Dev\AppData\Local\Programs\ControLAB")),
+        Some(Path::new(r"\\?\C:\Users\Dev Test\Programs\ControLAB")),
     );
     assert_eq!(
         args,
         vec![
+            "/S",
             "/WAITPID=4321",
             "/RELAUNCH",
-            r"/D=C:\Users\Dev\AppData\Local\Programs\ControLAB",
+            r"/D=C:\Users\Dev Test\Programs\ControLAB",
         ]
     );
+    for dir in [None, Some(Path::new(r"C:\")), Some(Path::new("relative"))] {
+        assert_eq!(build_nsis_args(4321, dir), ["/WAITPID=4321"]);
+    }
+}
+
+// Only run in the disposable Windows job. NSIS waits for this test process to exit,
+// so the parent CI step verifies that the new executable actually started.
+#[cfg(windows)]
+#[test]
+#[ignore = "requires a disposable NSIS installation and the relaunch probe"]
+fn windows_update_launches_nsis_and_requests_exit() {
+    let target = fs::canonicalize(std::env::var_os("CONTROLAB_NSIS_TARGET").unwrap()).unwrap();
+    let installer = PathBuf::from(std::env::var_os("CONTROLAB_NSIS_PROBE").unwrap());
+    assert!(target.join("uninstall.exe").is_file());
+    let env = detect_from_probe(DetectionProbe {
+        platform: Some(Platform::Windows),
+        current_exe: Some(target.join("controlab.exe")),
+        windows_uninstaller_present: true,
+        ..Default::default()
+    });
+    let result = controlab_updater::installer::windows::install_windows(&env, &installer).unwrap();
+    assert!(matches!(
+        result,
+        InstallOutcome::ExitForExternalUpdate { .. }
+    ));
 }
 
 struct MockAndroidBridge {
@@ -1292,7 +1329,15 @@ fn state_machine_transitions_and_background_service_flow() {
     );
 
     // End-to-end async UpdateService check -> download -> verify -> ReadyToInstall
-    let payload = b"SIGNED-TEST-INSTALLER-PAYLOAD-123456".to_vec();
+    // A tiny signed executable records the handoff, then records its own relaunch.
+    let payload = br#"#!/bin/sh
+if [ "$1" = "--apply-appimage-update" ]; then
+  printf '%s\n' "$@" > "$5.args"
+else
+  echo started > "$0.started"
+fi
+"#
+    .to_vec();
     let filename = "ControLAB-v1.2.0-linux-x86_64.AppImage";
     let routes: Arc<Mutex<HashMap<String, MockResponse>>> = Arc::new(Mutex::new(HashMap::new()));
     let routes_clone = routes.clone();
@@ -1327,7 +1372,13 @@ fn state_machine_transitions_and_background_service_flow() {
     }
 
     let temp = TempDir::new("service");
-    let env = linux_env(InstallFormat::LinuxPortable, Arch::X86_64, None);
+    let target = temp.0.join("ControLAB Test.AppImage");
+    fs::write(&target, "old").unwrap();
+    let env = linux_env(
+        InstallFormat::LinuxAppImage,
+        Arch::X86_64,
+        Some(target.clone()),
+    );
     let service = UpdateService::start(ServiceConfig {
         check: CheckConfig {
             current_version: "1.1.0".into(),
@@ -1367,7 +1418,7 @@ fn state_machine_transitions_and_background_service_flow() {
     assert!(seen_states.contains(&"Available"));
 
     // Download without auto-install -> Downloading -> Verifying -> ReadyToInstall
-    service.download(upd, false);
+    service.download(upd.clone(), false);
     let mut ready_path = None;
     for _ in 0..100 {
         for ev in service.poll() {
@@ -1396,5 +1447,74 @@ fn state_machine_transitions_and_background_service_flow() {
     assert!(seen_states.contains(&"Verifying"));
     assert!(seen_states.contains(&"ReadyToInstall"));
     assert!(!seen_states.contains(&"Failed"));
-    let _ = FailureStage::Check;
+    let mut unsigned = upd.clone();
+    unsigned.signature = SignatureStatus::UnsignedLegacy;
+    service.download(unsigned, true);
+    let mut blocked = false;
+    for _ in 0..100 {
+        for event in service.poll() {
+            match event {
+                UpdateEvent::StateChanged(UpdaterState::Failed {
+                    stage: FailureStage::Verify,
+                    error: UpdateError::UnsignedNotAllowed(_),
+                    ..
+                }) => blocked = true,
+                other => panic!("Unexpected event for unsigned install: {other:?}"),
+            }
+        }
+        if blocked {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(blocked);
+    assert_eq!(fs::read(&target).unwrap(), b"old");
+
+    #[cfg(target_os = "linux")]
+    {
+        // Reuse the verified download. Verify that no second confirmation is needed.
+        service.download(upd, true);
+        let args_path = target.with_extension("AppImage.args");
+        let mut exit = false;
+        for _ in 0..200 {
+            for event in service.poll() {
+                match event {
+                    UpdateEvent::RequestAppExit { .. } => exit = true,
+                    UpdateEvent::StateChanged(
+                        UpdaterState::Downloading { .. }
+                        | UpdaterState::Verifying { .. }
+                        | UpdaterState::Installing { .. },
+                    ) => (),
+                    other => panic!("Unexpected event during install: {other:?}"),
+                }
+            }
+            if exit && args_path.exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(exit);
+        let args = fs::read_to_string(args_path)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let mut swap = parse_appimage_swap_args(&args).unwrap().unwrap();
+        assert_eq!(swap.old_pid.take(), Some(std::process::id()));
+        assert_eq!(swap.target_path, target);
+        assert!(swap.relaunch);
+        execute_appimage_swap(&swap).unwrap();
+        let marker = target.with_extension("AppImage.started");
+        for _ in 0..100 {
+            if marker.exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(marker.exists());
+        assert_eq!(
+            fs::read(&target).unwrap(),
+            fs::read(&swap.new_path).unwrap()
+        );
+    }
 }

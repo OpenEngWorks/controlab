@@ -110,7 +110,6 @@ impl UpdateService {
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     };
 
-                    worker_cancel.store(false, Ordering::Relaxed);
                     match cmd {
                         UpdateCommand::Reset => {
                             emit(UpdateEvent::StateChanged(UpdaterState::Idle));
@@ -392,14 +391,7 @@ fn run_download(
             let mut verified_update = update.clone();
             verified_update.integrity = downloaded.integrity.clone();
 
-            emit(UpdateEvent::StateChanged(UpdaterState::ReadyToInstall {
-                update: Box::new(verified_update.clone()),
-                file_path: downloaded.path.clone(),
-                integrity: downloaded.integrity.clone(),
-                signature: verified_update.signature.clone(),
-            }));
-
-            if auto_install {
+            if auto_install && !cancel.load(Ordering::Relaxed) {
                 run_install(
                     config,
                     verified_update,
@@ -408,6 +400,13 @@ fn run_download(
                     update.signature,
                     emit,
                 );
+            } else {
+                emit(UpdateEvent::StateChanged(UpdaterState::ReadyToInstall {
+                    update: Box::new(verified_update),
+                    file_path: downloaded.path,
+                    integrity: downloaded.integrity,
+                    signature: update.signature,
+                }));
             }
         }
         Err(UpdateError::Cancelled) => {
@@ -454,11 +453,6 @@ fn run_install(
         }));
         return;
     };
-    let expected_sha256 = match &integrity {
-        IntegrityStatus::Verified { sha256, .. } => sha256.clone(),
-        _ => artifact.sha256.clone().unwrap_or_default(),
-    };
-
     emit(UpdateEvent::StateChanged(UpdaterState::Installing {
         update: Box::new(update.clone()),
         file_path: file_path.clone(),
@@ -469,7 +463,7 @@ fn run_install(
         environment: &config.check.environment,
         artifact: &artifact,
         file_path: &file_path,
-        expected_sha256: &expected_sha256,
+        expected_sha256: artifact.sha256.as_deref().unwrap_or_default(),
         integrity: &integrity,
         signature: &signature,
         policy: &config.check.authenticity,

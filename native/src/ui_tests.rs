@@ -1161,6 +1161,23 @@ fn controller_verification_ui_flags_non_compliant_classic_and_approves_refined()
 }
 
 #[test]
+fn update_install_and_restart_preserve_unsaved_scripts() {
+    let ctx = egui::Context::default();
+    let mut app = fixture(&ctx, false);
+    app.documents.push(Document {
+        name: "rascunho.m".into(),
+        path: String::new(),
+        source: "K=4;".into(),
+        saved: String::new(),
+    });
+    assert!(!app.prepare_update_install());
+    app.request_restart(&ctx);
+    assert!(!app.allow_close);
+    assert!(matches!(app.toast, Some((_, ToastKind::Error, _))));
+    assert!(app.documents.last().unwrap().dirty());
+}
+
+#[test]
 fn updater_states_render_cleanly_on_desktop_and_mobile() {
     use controlab_updater::{
         Arch, ArtifactFormat, AvailableUpdate, Channel, FailureStage, IntegrityStatus, Platform,

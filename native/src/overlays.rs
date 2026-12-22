@@ -559,22 +559,23 @@ impl Controlab {
             self.prefs.auto_check_updates = enabled;
             self.save_preferences();
         }
+        if matches!(
+            updater_action,
+            UpdaterUiAction::RequestDownloadAndInstall(_)
+                | UpdaterUiAction::RequestInstallReady { .. }
+        ) && self.has_unsaved_work()
+        {
+            self.toast(
+                "Salve os scripts e diagramas modificados antes de continuar.",
+                ToastKind::Error,
+            );
+            return;
+        }
         match updater_action {
             UpdaterUiAction::None => {}
             UpdaterUiAction::Check => self.trigger_update_check(),
             UpdaterUiAction::Download(update) => self.trigger_update_download(update, false),
             UpdaterUiAction::RequestDownloadAndInstall(update) => {
-                let dirty_warn = if self.has_unsaved_work() {
-                    format!(
-                        "\n\n{}",
-                        tr(
-                            ctx,
-                            "Salve os scripts e diagramas modificados antes de continuar."
-                        )
-                    )
-                } else {
-                    String::new()
-                };
                 let ver = update.version.clone();
                 self.pending_update_install =
                     Some(PendingUpdateInstall::DownloadAndInstall(update));
@@ -583,9 +584,9 @@ impl Controlab {
                     tr(
                         ctx,
                         &format!(
-                            "Deseja baixar, verificar a integridade SHA-256 + assinatura Ed25519 e instalar o ControLAB v{ver} agora?"
+                            "Deseja baixar, verificar a integridade SHA-256 + assinatura Ed25519 e instalar o ControLAB v{ver} agora? O aplicativo poderá reiniciar automaticamente."
                         ),
-                    ) + &dirty_warn,
+                    ),
                 ));
             }
             UpdaterUiAction::RequestInstallReady {
@@ -594,17 +595,6 @@ impl Controlab {
                 integrity,
                 signature,
             } => {
-                let dirty_warn = if self.has_unsaved_work() {
-                    format!(
-                        "\n\n{}",
-                        tr(
-                            ctx,
-                            "Salve os scripts e diagramas modificados antes de continuar."
-                        )
-                    )
-                } else {
-                    String::new()
-                };
                 let ver = update.version.clone();
                 self.pending_update_install = Some(PendingUpdateInstall::InstallReady {
                     update,
@@ -617,9 +607,9 @@ impl Controlab {
                     tr(
                         ctx,
                         &format!(
-                            "O instalador da versão v{ver} foi verificado. Deseja iniciar a instalação nativa agora?"
+                            "O instalador da versão v{ver} foi verificado. Deseja iniciar a instalação nativa agora? O aplicativo poderá reiniciar automaticamente."
                         ),
-                    ) + &dirty_warn,
+                    ),
                 ));
             }
             UpdaterUiAction::Cancel => self.cancel_update(),

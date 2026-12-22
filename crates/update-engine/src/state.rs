@@ -250,6 +250,8 @@ impl UpdaterState {
                     Self::Downloading { .. },
                     Self::Verifying { .. } | Self::Failed { .. } | Self::Available(_)
                 )
+                // A confirmed automatic update continues directly to the native installer.
+                | (Self::Verifying { auto_install: true, .. }, Self::Installing { .. })
                 // Verifying -> ReadyToInstall | Failed
                 | (
                     Self::Verifying { .. },

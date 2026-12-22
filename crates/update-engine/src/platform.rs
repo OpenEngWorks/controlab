@@ -335,7 +335,11 @@ pub fn detect_environment() -> EnvironmentInfo {
             probe.windows_uninstaller_present = current_exe
                 .as_deref()
                 .and_then(Path::parent)
-                .is_some_and(|dir| dir.join("uninstall.exe").is_file());
+                .is_some_and(|dir| {
+                    dir.join("uninstall.exe").is_file()
+                        && dir.join("bundle.json").is_file()
+                        && dir.join("engine").is_dir()
+                });
             probe.os_detail = Some("Windows".into());
         }
         Platform::Android => {
