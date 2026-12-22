@@ -3,6 +3,7 @@ use crate::icons;
 use crate::kit::{self, fill, galley, hline};
 use crate::theme::{Palette, Weight, mono, sans};
 use crate::{Controlab, PendingUpdateInstall, ToastKind};
+use blocklab_gui::i18n::tr;
 use controlab_updater::{
     AvailableUpdate, EnvironmentInfo, FailureStage, IntegrityStatus, SignatureStatus, UpdaterState,
     format_bytes_pt_br,
@@ -91,6 +92,7 @@ impl Controlab {
             (screen.width() - 108.0).max(200.0)
         };
         let text_width = (width - 65.0).max(80.0);
+        let text = tr(ctx, &text);
         let g = ctx.fonts_mut(|f| {
             let mut job = kit::job(&text, sans(14.7, Weight::SemiBold), p.text, 0.0);
             job.wrap.max_width = text_width;
@@ -313,9 +315,17 @@ impl Controlab {
                     self.settings = false;
                 }
             });
-        let width = 678.0f32.min(screen.width() - 32.0);
+        let small = screen.width() < 380.0;
+        let width = 678.0f32.min(screen.width() - if small { 12.0 } else { 32.0 });
         let compact = screen.width() < 600.0;
-        let body_pad = if compact { 16.0 } else { 24.0 };
+        let body_pad = if small {
+            8.0
+        } else if compact {
+            16.0
+        } else {
+            24.0
+        };
+        let mut language = self.prefs.language.clone();
         let mut theme_choice = None;
         let mut scale_choice = None;
         let mut auto_check_toggled: Option<bool> = None;
@@ -330,15 +340,19 @@ impl Controlab {
                 let (head, _) = ui.allocate_exact_size(vec2(width, 87.0), Sense::hover());
                 fill(ui, head, egui::CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 }, p.header, Stroke::NONE);
                 hline(ui, head.x_range(), head.bottom() - 1.0, p.border);
-                let icon = Rect::from_min_size(pos2(head.left() + 24.0, head.center().y - 19.0), vec2(38.0, 38.0));
-                fill(ui, icon, 6, p.accent.gamma_multiply(0.12), Stroke::new(1.0, p.accent.gamma_multiply(0.3)));
-                icons::paint(ui, icon.shrink(9.0), icons::GEAR, p.accent);
-                let g = galley(ui, "Configurações & Sobre", sans(18.5, Weight::Bold), p.text, 0.0);
-                ui.painter().galley(pos2(icon.right() + 14.0, head.center().y - 20.0), g, p.text);
-                let g = kit::ellipsized(ui, concat!("ControLAB v", env!("CARGO_PKG_VERSION"), " • Engenharia de Controle"), sans(12.5, Weight::Regular), p.muted, 0.0, (width-140.0).max(80.0));
-                ui.painter().galley(pos2(icon.right() + 14.0, head.center().y + 5.0), g, p.muted);
-                let close = Rect::from_center_size(pos2(head.right() - 42.0, head.center().y), vec2(32.0, 32.0));
-                let r = ui.interact(close, ui.id().with("close-settings"), Sense::click()).on_hover_text("Fechar");
+                let title_x = head.left() + if small { 12.0 } else { 76.0 };
+                if !small {
+                    let icon = Rect::from_min_size(pos2(head.left() + 24.0, head.center().y - 19.0), vec2(38.0, 38.0));
+                    fill(ui, icon, 6, p.accent.gamma_multiply(0.12), Stroke::new(1.0, p.accent.gamma_multiply(0.3)));
+                    icons::paint(ui, icon.shrink(9.0), icons::GEAR, p.accent);
+                }
+                let close = Rect::from_center_size(pos2(head.right() - if small { 23.0 } else { 42.0 }, head.center().y), vec2(32.0, 32.0));
+                let text_width = (close.left() - title_x - 6.0).max(1.0);
+                let g = kit::ellipsized(ui, "Configurações & Sobre", sans(if small { 15.0 } else { 18.5 }, Weight::Bold), p.text, 0.0, text_width);
+                ui.painter().galley(pos2(title_x, head.center().y - 20.0), g, p.text);
+                let g = kit::ellipsized(ui, concat!("ControLAB v", env!("CARGO_PKG_VERSION"), " • Engenharia de Controle"), sans(12.5, Weight::Regular), p.muted, 0.0, text_width);
+                ui.painter().galley(pos2(title_x, head.center().y + 5.0), g, p.muted);
+                let r = ui.interact(close, ui.id().with("close-settings"), Sense::click()).on_hover_text(tr(ui.ctx(), "Fechar"));
                 if r.hovered() {
                     fill(ui, close, 4, p.inset, Stroke::NONE);
                 }
@@ -346,17 +360,16 @@ impl Controlab {
                 if r.clicked() {
                     self.settings = false;
                 }
-                let body_height = (screen.height() - top * 2.0 - 87.0).max(200.0);
+                let body_height = (screen.height() - top * 2.0 - 87.0).max(40.0);
                 egui::ScrollArea::vertical().id_salt("settings-body").max_height(body_height).min_scrolled_height(body_height.min(760.0)).show(ui, |ui| {
                     egui::Frame::new().inner_margin(body_pad).show(ui, |ui| {
-                        ui.set_width(width - 2.0*body_pad);
+                        ui.set_width(ui.available_width());
                         ui.spacing_mut().item_spacing.y = 0.0;
                         section(ui, p, None, "Aparência");
                         card(ui, p, |ui| {
                             ui.spacing_mut().item_spacing.y = 12.0;
                             row(ui, p, "Idioma do aplicativo", |ui| {
-                                ui.set_max_width(170.0);
-                                let mut language = "pt-BR".to_owned();
+                                ui.set_max_width(ui.available_width().min(170.0));
                                 kit::select_with(ui, p, egui::Id::new("settings-language"), &[["pt-BR".into(), "Português (Brasil)".into()], ["en".into(), "English".into()]], &mut language, sans(15.0, Weight::Regular), 42.0);
                             });
                             kit::paragraph(ui, "A escolha de idioma é salva neste dispositivo.", sans(14.6, Weight::Regular), p.text);
@@ -408,7 +421,7 @@ impl Controlab {
                                             );
                                             badge(
                                                 ui,
-                                                &format!("Canal: {}", channel.display_pt_br()),
+                                                &format!("Canal: {}", tr(ui.ctx(),channel.display_pt_br())),
                                                 sans(11.5, Weight::SemiBold),
                                                 p.muted,
                                                 p.header,
@@ -428,15 +441,14 @@ impl Controlab {
                                             );
                                         });
                                         ui.add_space(6.0);
-                                        kit::paragraph(
-                                            ui,
-                                            &format!(
-                                                "Formato detectado: {}. Consulta, verifica SHA-256 + assinatura Ed25519 e instala atualizações nativas.",
-                                                env_info.install_format.display_pt_br()
-                                            ),
-                                            sans(12.8, Weight::Regular),
-                                            p.muted,
-                                        );
+                                        let capability = if policy.trusted_keys.is_empty() {
+                                            "Consulta e download disponíveis. Instalação automática sem chave confiável bloqueada."
+                                        } else if env_info.install_format == controlab_updater::InstallFormat::LinuxPortable {
+                                            "Nesta instalação portátil, baixe o AppImage e faça a substituição manualmente."
+                                        } else {
+                                            "A instalação exige um pacote compatível com SHA-256 e assinatura Ed25519 válidos."
+                                        };
+                                        kit::paragraph(ui, capability, sans(12.8, Weight::Regular), p.muted);
                                     });
                                     ui.allocate_ui_with_layout(
                                         vec2(ui.available_width(), 40.0),
@@ -463,7 +475,7 @@ impl Controlab {
                             if ui
                                 .checkbox(
                                     &mut auto_check,
-                                    egui::RichText::new("Verificar atualizações automaticamente ao iniciar")
+                                    egui::RichText::new(tr(ui.ctx(), "Verificar atualizações automaticamente ao iniciar"))
                                         .font(sans(13.0, Weight::Regular))
                                         .color(p.text),
                                 )
@@ -496,7 +508,7 @@ impl Controlab {
                         section(ui, p, Some(icons::GITHUB), "Repositório no GitHub");
                         card(ui, p, |ui| {
                             ui.horizontal_wrapped(|ui| {
-                                kit::text(ui, "enthonyaraujo/controlab", crate::theme::mono(14.0, Weight::Bold), p.text);
+                                kit::paragraph(ui, "enthonyaraujo/controlab", crate::theme::mono(if small { 11.0 } else { 14.0 }, Weight::Bold), p.text);
                                 ui.add_space(6.0);
                                 badge(ui, "Open Source • MIT", sans(11.5, Weight::SemiBold), p.stable.fg, p.stable.bg, p.stable.border);
                             });
@@ -514,12 +526,12 @@ impl Controlab {
                             });
                         });
                         ui.add_space(24.0);
-                        let half = (width - 2.0*body_pad - 10.0) / 2.0;
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 10.0;
+                        let column_width = if small { ui.available_width() } else { (ui.available_width() - 10.0) / 2.0 };
+                        ui.with_layout(if small { egui::Layout::top_down(egui::Align::Min) } else { egui::Layout::left_to_right(egui::Align::Min) }, |ui| {
+                            ui.spacing_mut().item_spacing = vec2(10.0,10.0);
                             for (label, value) in [("Desenvolvedor", "Enthony Araujo"), ("Licença", "MIT License")] {
                                 kit::frame(p.surface, p.border, 4, egui::Margin::symmetric(12, 10)).show(ui, |ui| {
-                                    ui.set_width(half - 24.0);
+                                    ui.set_width(column_width - 26.0);
                                     ui.vertical(|ui| {
                                         kit::spaced(ui, &label.to_uppercase(), sans(11.5, Weight::Bold), p.muted, 0.5);
                                         ui.add_space(4.0);
@@ -532,6 +544,7 @@ impl Controlab {
                 });
             });
         });
+        self.change_language(ctx, language);
         if let Some(theme) = theme_choice {
             self.prefs.theme = theme;
             self.apply_theme(ctx);
@@ -539,6 +552,7 @@ impl Controlab {
         }
         if let Some(scale) = scale_choice {
             self.prefs.scale = scale;
+            ctx.request_repaint();
             self.save_preferences();
         }
         if let Some(enabled) = auto_check_toggled {
@@ -551,18 +565,27 @@ impl Controlab {
             UpdaterUiAction::Download(update) => self.trigger_update_download(update, false),
             UpdaterUiAction::RequestDownloadAndInstall(update) => {
                 let dirty_warn = if self.has_unsaved_work() {
-                    "\n\nAtenção: existem scripts ou diagramas com alterações não salvas. Salve-os antes de prosseguir se não quiser descartá-los."
+                    format!(
+                        "\n\n{}",
+                        tr(
+                            ctx,
+                            "Salve os scripts e diagramas modificados antes de continuar."
+                        )
+                    )
                 } else {
-                    ""
+                    String::new()
                 };
                 let ver = update.version.clone();
                 self.pending_update_install =
                     Some(PendingUpdateInstall::DownloadAndInstall(update));
                 self.confirm = Some((
                     format!("Instalar ControLAB v{ver}"),
-                    format!(
-                        "Deseja baixar, verificar a integridade SHA-256 + assinatura Ed25519 e instalar o ControLAB v{ver} agora?{dirty_warn}"
-                    ),
+                    tr(
+                        ctx,
+                        &format!(
+                            "Deseja baixar, verificar a integridade SHA-256 + assinatura Ed25519 e instalar o ControLAB v{ver} agora?"
+                        ),
+                    ) + &dirty_warn,
                 ));
             }
             UpdaterUiAction::RequestInstallReady {
@@ -572,9 +595,15 @@ impl Controlab {
                 signature,
             } => {
                 let dirty_warn = if self.has_unsaved_work() {
-                    "\n\nAtenção: existem scripts ou diagramas com alterações não salvas. Salve-os antes de confirmar a instalação."
+                    format!(
+                        "\n\n{}",
+                        tr(
+                            ctx,
+                            "Salve os scripts e diagramas modificados antes de continuar."
+                        )
+                    )
                 } else {
-                    ""
+                    String::new()
                 };
                 let ver = update.version.clone();
                 self.pending_update_install = Some(PendingUpdateInstall::InstallReady {
@@ -585,9 +614,12 @@ impl Controlab {
                 });
                 self.confirm = Some((
                     format!("Confirmar instalação da v{ver}"),
-                    format!(
-                        "O instalador da versão v{ver} foi verificado. Deseja iniciar a instalação nativa agora?{dirty_warn}"
-                    ),
+                    tr(
+                        ctx,
+                        &format!(
+                            "O instalador da versão v{ver} foi verificado. Deseja iniciar a instalação nativa agora?"
+                        ),
+                    ) + &dirty_warn,
                 ));
             }
             UpdaterUiAction::Cancel => self.cancel_update(),
@@ -685,10 +717,24 @@ fn update_box(
                 update.version
             ),
         ),
-        UpdaterState::ReadyToInstall { update, .. } => (
-            Some(p.stable),
-            format!("ControLAB v{} pronto para instalar", update.version),
-        ),
+        UpdaterState::ReadyToInstall {
+            update,
+            integrity,
+            signature,
+            ..
+        } => {
+            if policy.authorize_install(integrity, signature).is_ok() {
+                (
+                    Some(p.stable),
+                    format!("ControLAB v{} pronto para instalar", update.version),
+                )
+            } else {
+                (
+                    Some(p.dependent),
+                    format!("ControLAB v{} baixado", update.version),
+                )
+            }
+        }
         UpdaterState::Installing { update, .. } => (
             Some(p.dependent),
             format!("Instalando ControLAB v{}...", update.version),
@@ -739,7 +785,7 @@ fn update_box(
                 kit::paragraph(
                     ui,
                     &format!(
-                        "Seu sistema ({}) está atualizado com as últimas melhorias científicas e de interface.",
+                        "Não há uma versão mais recente para {}.",
                         env_info.summary_badge()
                     ),
                     sans(13.0, Weight::Regular),
@@ -1122,7 +1168,12 @@ fn joined(
     options: &[(&str, &str)],
     value: &str,
 ) -> Option<String> {
-    let font = sans(13.0, Weight::Regular);
+    let size = if ui.available_width() < 207.0 {
+        11.0
+    } else {
+        13.0
+    };
+    let font = sans(size, Weight::Regular);
     let mut widths: Vec<f32> = options
         .iter()
         .map(|(_, l)| galley(ui, l, font.clone(), p.text, 0.0).size().x + 26.0)
@@ -1157,7 +1208,7 @@ fn joined(
             ui,
             label,
             sans(
-                13.0,
+                size,
                 if active {
                     Weight::SemiBold
                 } else {
@@ -1192,7 +1243,7 @@ fn badge(
     bg: Color32,
     border: Color32,
 ) {
-    let g = galley(ui, text, font, fg, 0.0);
+    let g = kit::wrapped(ui, text, font, fg, (ui.max_rect().width() - 12.0).max(65.0));
     let (rect, _) = ui.allocate_exact_size(g.size() + vec2(12.0, 6.0), Sense::hover());
     fill(ui, rect, 3, bg, Stroke::new(1.0, border));
     ui.painter().galley(rect.min + vec2(6.0, 3.0), g, fg);
@@ -1205,9 +1256,15 @@ fn action_button(
     label: &str,
     enabled: bool,
 ) -> egui::Response {
-    let g = galley(ui, label, sans(13.6, Weight::SemiBold), Color32::WHITE, 0.0);
+    let g = kit::wrapped(
+        ui,
+        label,
+        sans(13.6, Weight::SemiBold),
+        Color32::WHITE,
+        (ui.max_rect().width() - 53.0).max(75.0),
+    );
     let (rect, response) = ui.allocate_exact_size(
-        vec2(g.size().x + 53.0, 40.0),
+        vec2(g.size().x + 53.0, (g.size().y + 8.0).max(40.0)),
         if enabled {
             Sense::click()
         } else {
@@ -1254,8 +1311,17 @@ fn secondary_button(
     icon: icons::Icon,
     label: &str,
 ) -> egui::Response {
-    let g = galley(ui, label, sans(13.0, Weight::SemiBold), p.text, 0.0);
-    let (rect, response) = ui.allocate_exact_size(vec2(g.size().x + 46.0, 36.0), Sense::click());
+    let g = kit::wrapped(
+        ui,
+        label,
+        sans(13.0, Weight::SemiBold),
+        p.text,
+        (ui.max_rect().width() - 46.0).max(75.0),
+    );
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(g.size().x + 46.0, (g.size().y + 8.0).max(36.0)),
+        Sense::click(),
+    );
     fill(
         ui,
         rect,

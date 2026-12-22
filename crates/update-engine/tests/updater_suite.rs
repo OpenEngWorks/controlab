@@ -785,6 +785,17 @@ fn github_api_check_with_signed_manifest_etag_caching_and_errors() {
     assert_eq!(second.result, first.result);
     assert_eq!(hits.load(Ordering::Relaxed), 2);
 
+    // Preferences restore the timestamp and ETag, not a trusted release body.
+    // The first check after a restart must therefore request the full response.
+    let restored = UpdateCheckCache {
+        last_result: None,
+        ..first.cache.clone()
+    };
+    assert_eq!(
+        check_for_updates(&cfg, Some(&restored)).unwrap().result,
+        first.result
+    );
+
     // 3. Same or newer installed version -> UpToDate (never downgrades!).
     cfg.current_version = "1.2.0".into();
     assert!(matches!(

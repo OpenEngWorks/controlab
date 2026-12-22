@@ -659,3 +659,30 @@ fn malha_com_realimentacao_da_paleta_sem_espelhar() {
     settle(&mut h);
     assert_eq!(transfer(&h), parse_rational("G / (1 + G H1)").unwrap());
 }
+
+#[test]
+fn english_diagram_gallery_and_editor_share_the_language() {
+    let mut h = Harness::builder()
+        .with_size(vec2(1280.0, 780.0))
+        .build_eframe(|cc| {
+            crate::i18n::set_english(&cc.egui_ctx, true);
+            assert!(crate::home::matches_labels(
+                &cc.egui_ctx,
+                "nested",
+                &["Laços aninhados"]
+            ));
+            let mut app = App::new(&cc.egui_ctx, examples::series(), None, Mode::Symbolic);
+            app.show_home();
+            app
+        });
+    h.run_steps(3);
+    h.get_by_label("Nested loops").click();
+    h.run_steps(2);
+    h.get_by_label("Open example in editor").click();
+    h.run_steps(3);
+    assert_eq!(h.state().doc.diagram, examples::nested_loops());
+    h.get_by_label("Block");
+    h.get_by_label("Numeric").click();
+    h.run_steps(2);
+    assert_eq!(h.state().mode, Mode::Numeric);
+}

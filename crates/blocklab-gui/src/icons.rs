@@ -226,7 +226,8 @@ pub fn clickable(ui: &Ui, rect: Rect, id: Id, label: &str) -> Response {
     let resp = ui
         .interact(rect, id, Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
-    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
+    let label = crate::i18n::tr(ui.ctx(), label);
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label.as_str()));
     resp
 }
 
@@ -248,7 +249,8 @@ pub fn icon_button(
         Sense::hover()
     };
     let resp = ui.interact(rect, id, sense);
-    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
+    let label = crate::i18n::tr(ui.ctx(), label);
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label.as_str()));
     let p = ui.painter();
     if enabled && (resp.hovered() || resp.is_pointer_button_down_on()) {
         let fill = if resp.is_pointer_button_down_on() {

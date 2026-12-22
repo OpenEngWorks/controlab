@@ -11,6 +11,7 @@ mod fonts;
 mod geometry;
 mod home;
 mod home_mobile;
+pub mod i18n;
 pub mod icon;
 mod icons;
 mod layout;

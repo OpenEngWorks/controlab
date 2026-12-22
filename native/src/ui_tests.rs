@@ -144,7 +144,7 @@ fn render_sized(app: &mut Controlab, ctx: &egui::Context, width: f32, height: f3
         id => apps::title(id).unwrap(),
     };
     assert!(
-        labels.contains("APPS") || labels.contains(title),
+        labels.contains("APPS") || labels.contains(&blocklab_gui::i18n::tr(ctx, title)),
         "Missing navigation on {} at {width}",
         app.page
     );
@@ -1459,6 +1459,188 @@ fn phone_step_figure_keeps_axis_labels_clear_of_ticks() {
         if h >= 640. {
             let (x, clip) = label("Tempo (s)");
             assert!(clip.expand(1.).contains_rect(x), "{w}: {clip:?} {x:?}");
+        }
+    }
+}
+
+#[test]
+fn interface_scale_applies_to_every_page_and_settings() {
+    for (width, height) in [(320., 568.), (800., 600.), (1920., 1080.)] {
+        let ctx = touch_context();
+        let mut app = fixture(&ctx, false);
+        for scale in [90, 100, 110, 125, 150] {
+            app.prefs.scale = scale;
+            let zoom = Layout::new(width, scale as f32 / 100.0, true).rem;
+            for page in [
+                "home",
+                "apps",
+                "time",
+                "routh",
+                "lgr",
+                "frequency",
+                "controllers",
+                "state-space",
+                "home",
+            ] {
+                app.page = page.into();
+                app.settings = false;
+                for _ in 0..3 {
+                    render_sized(&mut app, &ctx, width, height);
+                }
+                assert!(
+                    (ctx.zoom_factor() - zoom).abs() < 0.001,
+                    "{page} at {width} / {scale}%"
+                );
+            }
+            app.settings = true;
+            render_sized(&mut app, &ctx, width, height);
+            let labels = render_sized(&mut app, &ctx, width, height);
+            assert!(labels.contains("Configurações"), "{width} / {scale}%");
+            assert!((ctx.zoom_factor() - zoom).abs() < 0.001);
+        }
+    }
+}
+
+#[test]
+fn language_picker_persists_and_switches_back_without_translating_user_output() {
+    let ctx = egui::Context::default();
+    let mut app = fixture(&ctx, false);
+    app.settings = true;
+    click_label(&mut app, &ctx, 1440., 1050., "Português (Brasil)");
+    click_label(&mut app, &ctx, 1440., 1050., "English");
+    assert_eq!(app.prefs.language, "en");
+    let labels = render_sized(&mut app, &ctx, 1440., 1800.);
+    for label in [
+        "Settings & About",
+        "Application language",
+        "Interface size",
+        "Check for Updates",
+    ] {
+        assert!(labels.contains(label), "{label}: {labels}");
+    }
+    click_label(&mut app, &ctx, 1440., 1050., "150%");
+    assert_eq!(app.prefs.scale, 150);
+    let saved = serde_json::to_vec(&app.prefs).unwrap();
+    let other = egui::Context::default();
+    theme::fonts(&other);
+    let mut restored = Controlab::with(
+        other.clone(),
+        serde_json::from_str(include_str!("../modules.json")).unwrap(),
+        serde_json::from_slice(&saved).unwrap(),
+    );
+    assert_eq!(restored.prefs.scale, 150);
+    restored.console.push(("Configurações".into(), "output"));
+    render(&mut restored, &other, 1440.);
+    let labels = render(&mut restored, &other, 1440.);
+    assert!(
+        labels.contains("Configurações") && labels.contains("Ready."),
+        "{labels}"
+    );
+    click_label(&mut app, &ctx, 1440., 1050., "English");
+    click_label(&mut app, &ctx, 1440., 1050., "Português (Brasil)");
+    assert!(render(&mut app, &ctx, 1440.).contains("Configurações & Sobre"));
+    assert!(blocklab_gui::i18n::english(&other));
+    let legacy: Preferences = serde_json::from_str("{}").unwrap();
+    assert_eq!(legacy.language, "pt-BR");
+}
+
+#[test]
+fn language_switch_refreshes_submitted_results_without_submitting_new_edits() {
+    let ctx = egui::Context::default();
+    let mut app = fixture(&ctx, false);
+    app.calculate("routh", 720.0);
+    wait(&mut app, &ctx, "original calculation", |a| {
+        !a.analyses["routh"].pending
+    });
+    let original = app.analyses["routh"].result["verdict"].clone();
+    assert!(original.is_string());
+    let history = app.prefs.recents.len();
+    let key = app.expression_field("routh");
+    app.analyses
+        .get_mut("routh")
+        .unwrap()
+        .values
+        .insert(key.into(), "unsaved".into());
+    app.change_language(&ctx, "en".into());
+    wait(&mut app, &ctx, "English figure", |a| {
+        !a.analyses["routh"].pending
+    });
+    let a = &app.analyses["routh"];
+    assert_ne!(a.result["verdict"], original);
+    assert_eq!(
+        a.result["verdict"],
+        blocklab_gui::i18n::tr(&ctx, original.as_str().unwrap())
+    );
+    assert!(!a.figures.is_empty());
+    assert_eq!(a.values[key], "unsaved");
+    app.change_language(&ctx, "pt-BR".into());
+    wait(&mut app, &ctx, "Portuguese figure", |a| {
+        !a.analyses["routh"].pending
+    });
+    assert_eq!(app.analyses["routh"].result["verdict"], original);
+    assert_eq!(app.prefs.recents.len(), history);
+}
+
+#[test]
+fn english_analysis_pages() {
+    let ctx = egui::Context::default();
+    let mut app = fixture(&ctx, false);
+    app.change_language(&ctx, "en".into());
+    for id in ORDER {
+        app.calculate(id, 720.);
+    }
+    wait(&mut app, &ctx, "English engine results", |app| {
+        app.analyses.values().all(|a| !a.pending)
+    });
+    for (page, label) in [
+        ("home", "Ready."),
+        ("apps", "Block Diagram"),
+        ("time", "Damping ratio (ζ)"),
+        ("frequency", "Estimated rise time (tr)"),
+        ("controllers", "SPECIFICATION CHECK (REQUESTED VS. ACTUAL)"),
+        ("state-space", "Canonical matrices"),
+        ("routh", "Depends on K"),
+        ("lgr", "Open-loop poles"),
+    ] {
+        app.page = page.into();
+        render_sized(&mut app, &ctx, 1920., 8000.);
+        let text = render_sized(&mut app, &ctx, 1920., 8000.);
+        assert!(text.contains(label), "Missing {label} on {page}");
+        if page == "time" {
+            assert!(text.contains("16.3 %"));
+        }
+        if let Some(analysis) = app.analyses.get(page) {
+            assert!(analysis.error.is_empty(), "{page}: {}", analysis.error);
+            assert!(!analysis.figures.is_empty(), "Missing {page} figure");
+            assert!(text.contains("Figure "), "{page}");
+        }
+        assert!(!text.contains("INÍCIO"));
+    }
+}
+
+#[test]
+fn scaled_analysis_reserves_plot_space_and_keeps_narrow_tabs_reachable() {
+    for (width, min_plot) in [(600., 320.), (800., 245.), (1024., 400.), (1366., 350.)] {
+        let ctx = touch_context();
+        let mut app = fixture(&ctx, false);
+        app.page = "time".into();
+        app.prefs.scale = 150;
+        app.change_language(&ctx, "en".into());
+        for _ in 0..4 {
+            render_sized(&mut app, &ctx, width, 768.);
+        }
+        if width == 600. {
+            click_label(&mut app, &ctx, width, 768., "Figure");
+            render_sized(&mut app, &ctx, width, 768.);
+        }
+        assert!(
+            app.plot_width >= min_plot,
+            "{width} leaves {} points for the plot",
+            app.plot_width
+        );
+        if width <= 1024. {
+            click_label(&mut app, &ctx, width, 768., "Results");
+            assert_eq!(app.analyses["time"].mobile_tab, 2);
         }
     }
 }

@@ -9,6 +9,7 @@
 //!   lista e a navegação na barra inferior. Tocar num exemplo abre a
 //!   prévia numa janela.
 
+use crate::i18n::tr;
 use blocklab_core::diagram::Diagram;
 use eframe::egui::{
     self, Align2, CornerRadius, Frame, Id, Painter, Pos2, Rect, Response, RichText, Sense, Stroke,
@@ -218,7 +219,7 @@ impl App {
         p.text(
             pos2(item.center().x, pill.bottom() + 12.0),
             Align2::CENTER_CENTER,
-            label,
+            tr(p.ctx(), label),
             font,
             color,
         );
@@ -318,7 +319,9 @@ impl App {
                 .horizontal_align(egui::Align::LEFT)
                 .font(regular(14.5))
                 .text_color(t.text)
-                .hint_text(RichText::new("Buscar exemplos e tutoriais").color(t.placeholder))
+                .hint_text(
+                    RichText::new(tr(ui.ctx(), "Buscar exemplos e tutoriais")).color(t.placeholder),
+                )
                 .desired_width(field.width()),
         );
     }
@@ -341,7 +344,7 @@ impl App {
         p.text(
             pos2(cx, fab.bottom() + 13.0),
             Align2::CENTER_CENTER,
-            "Novo",
+            tr(p.ctx(), "Novo"),
             regular(12.0),
             t.text_muted,
         );
@@ -506,7 +509,7 @@ impl App {
         // Exemplos em destaque.
         let y = tiles_bottom + 37.0;
         let label = section(p, pos2(x0, y), "EXEMPLOS", t);
-        let g = p.layout_no_wrap("Ver todos".into(), regular(13.0), t.link);
+        let g = p.layout_no_wrap(tr(p.ctx(), "Ver todos"), regular(13.0), t.link);
         let link_at = if phone {
             pos2(x0 + width - g.size().x, y - 1.0)
         } else {
@@ -685,11 +688,17 @@ impl App {
     ) -> f32 {
         let found: Vec<usize> = CATALOG
             .iter()
-            .filter(|e| home::matches(query, &[e.title, e.category, e.desc]))
+            .filter(|e| home::matches_labels(p.ctx(), query, &[e.title, e.category, e.desc]))
             .map(|e| e.index)
             .collect();
         let lessons: Vec<usize> = (0..LESSONS.len())
-            .filter(|&i| home::matches(query, &[LESSONS[i].title, LESSONS[i].desc, "tutorial"]))
+            .filter(|&i| {
+                home::matches_labels(
+                    p.ctx(),
+                    query,
+                    &[LESSONS[i].title, LESSONS[i].desc, "tutorial"],
+                )
+            })
             .collect();
         let mut y = y0;
         if found.is_empty() && lessons.is_empty() {
@@ -867,7 +876,7 @@ impl App {
         p.text(
             button.center(),
             Align2::CENTER_CENTER,
-            "Abrir no editor",
+            tr(p.ctx(), "Abrir no editor"),
             medium(14.0),
             t.on_accent,
         );

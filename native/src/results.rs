@@ -5,6 +5,7 @@ use crate::kit::{self, fill, galley, hline};
 use crate::model::Module;
 use crate::texfmt::{display_number, fixed, list, raw, tex_to_text, text};
 use crate::theme::{Palette, Tone, Weight, mono, sans};
+use blocklab_gui::i18n::tr;
 use eframe::egui::{self, Color32, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -201,6 +202,7 @@ pub fn rich(ui: &mut Ui, f: &mut Formulas, text: &str, size: f32, color: Color32
     }
     let mut segments: Vec<(Kind, String)> = vec![(Kind::Plain, String::new())];
     let mut bold = false;
+    let text = tr(ui.ctx(), text);
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         let current = &segments.last().unwrap().0;
@@ -370,14 +372,15 @@ pub fn results_panel(ui: &mut Ui, view: &View, f: &mut Formulas) {
 fn scientific(ui: &mut Ui, view: &View, f: &mut Formulas) {
     let p = &view.p;
     let r = view.result;
+    let english = blocklab_gui::i18n::english(ui.ctx());
     let latex = list(&r["latex"]);
     ui.spacing_mut().item_spacing.y = 0.0;
     if view.id == "time" {
         let step = &r["details"]["step"];
         let cell = |key: &str, digits: usize, unit: &str| -> String {
             match step[key].as_f64().filter(|n| n.is_finite()) {
-                Some(n) if unit.is_empty() => crate::texfmt::pt_br(n, digits),
-                Some(n) => format!("{} {unit}", crate::texfmt::pt_br(n, digits)),
+                Some(n) if unit.is_empty() => crate::texfmt::number(n, digits, english),
+                Some(n) => format!("{} {unit}", crate::texfmt::number(n, digits, english)),
                 None => "—".into(),
             }
         };
@@ -439,7 +442,7 @@ fn scientific(ui: &mut Ui, view: &View, f: &mut Formulas) {
                     p,
                     i,
                     label,
-                    &format!("{}{unit}", display_number(&metric["value"])),
+                    &format!("{}{unit}", display_number(&metric["value"], english)),
                 );
             }
         }
@@ -501,7 +504,11 @@ fn verification_panel(ui: &mut Ui, p: &Palette, verification: &Value) {
         ui.add_space(4.0);
         let mut ref_line = format!("Referência modal para ξ e ωn: {pole_lbl}");
         if let Some(rr) = modal["non_dominant_residue_ratio"].as_f64() {
-            ref_line.push_str(&format!(" | razão de resíduos não dominantes: {:.3}", rr));
+            ref_line.push_str(&format!(
+                " | {}: {:.3}",
+                tr(ui.ctx(), "razão de resíduos não dominantes"),
+                rr
+            ));
         }
         kit::striped_row(ui, p, 0, "Polo(s) de referência (ξ/ωn)", &ref_line);
     }
@@ -528,12 +535,19 @@ fn verification_panel(ui: &mut Ui, p: &Palette, verification: &Value) {
                 "WARNING" => "ALERTA",
                 _ => "NÃO ATENDIDO",
             };
+            let kind_tag = tr(ui.ctx(), kind_tag);
+            let badge_label = tr(ui.ctx(), badge_label);
+            let requested = tr(ui.ctx(), "sol.");
+            let theory = tr(ui.ctx(), "teór.");
+            let difference = tr(ui.ctx(), "dif.");
             let summary = if theo != "—" && theo != req {
                 format!(
-                    "{meas} {kind_tag} (sol.: {req} | teór.: {theo} | dif.: {diff}) — {badge_label}"
+                    "{meas} {kind_tag} ({requested}: {req} | {theory}: {theo} | {difference}: {diff}) — {badge_label}"
                 )
             } else if diff != "—" {
-                format!("{meas} {kind_tag} (sol.: {req} | dif.: {diff}) — {badge_label}")
+                format!(
+                    "{meas} {kind_tag} ({requested}: {req} | {difference}: {diff}) — {badge_label}"
+                )
             } else {
                 format!("{meas} {kind_tag} — {badge_label}")
             };
@@ -888,6 +902,7 @@ fn step_card(ui: &mut Ui, p: &Palette, f: &mut Formulas, step: &Value) {
 // Root locus
 
 fn lgr_table(ui: &mut Ui, view: &View) {
+    let english = blocklab_gui::i18n::english(ui.ctx());
     let p = &view.p;
     let d = &view.result["detalhes"];
     ui.spacing_mut().item_spacing.y = 0.0;
@@ -921,9 +936,14 @@ fn lgr_table(ui: &mut Ui, view: &View) {
                 .map(|g| format!("{}°", g.round()))
                 .collect();
             if angles.is_empty() {
-                format!("{} assíntotas", pn - zn)
+                format!("{} {}", pn - zn, tr(ui.ctx(), "assíntotas"))
             } else {
-                format!("{} assíntotas ({})", pn - zn, angles.join(", "))
+                format!(
+                    "{} {} ({})",
+                    pn - zn,
+                    tr(ui.ctx(), "assíntotas"),
+                    angles.join(", ")
+                )
             }
         } else {
             "Nenhuma assíntota".into()
@@ -955,7 +975,7 @@ fn lgr_table(ui: &mut Ui, view: &View) {
                 "Centroide (σₐ)",
                 d["centroide"]
                     .as_f64()
-                    .map_or("N/A".into(), |c| fixed(c, 3)),
+                    .map_or("N/A".into(), |c| fixed(c, 3, english)),
             ),
             ("Assíntotas", asym),
             (
@@ -966,7 +986,9 @@ fn lgr_table(ui: &mut Ui, view: &View) {
                     breaks
                         .iter()
                         .map(|b| match (b["s"].as_f64(), b["K"].as_f64()) {
-                            (Some(s), Some(k)) => format!("{} (K={})", fixed(s, 3), fixed(k, 2)),
+                            (Some(s), Some(k)) => {
+                                format!("{} (K={})", fixed(s, 3, english), fixed(k, 2, english))
+                            }
                             _ => raw(&b["s"]),
                         })
                         .collect::<Vec<_>>()
@@ -1471,7 +1493,7 @@ pub fn lgr_theory(ui: &mut Ui, p: &Palette) {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 kit::text(ui, n, sans(13.0, Weight::SemiBold), p.accent);
                 kit::text(ui, " ", sans(13.0, Weight::Regular), p.text);
-                for word in rule.split_inclusive(' ') {
+                for word in tr(ui.ctx(),rule).split_inclusive(' ') {
                     kit::text(ui, word, sans(13.0, Weight::Regular), p.text);
                 }
             });
@@ -2203,9 +2225,9 @@ fn routh(ui: &mut Ui, view: &View, f: &mut Formulas) {
     }
     let verdict = text(&r["verdict"]);
     let tone = match verdict {
-        "Estável" => p.stable,
-        "Marginalmente Estável" => p.marginal,
-        "Instável" => p.unstable,
+        "Estável" | "Stable" => p.stable,
+        "Marginalmente Estável" | "Marginally Stable" => p.marginal,
+        "Instável" | "Unstable" => p.unstable,
         _ => p.dependent,
     };
     routh_card(ui, p, "", |ui| {

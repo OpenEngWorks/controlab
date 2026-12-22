@@ -87,7 +87,7 @@ pub fn saved_files() -> Vec<PathBuf> {
 /// No Android a lista de arquivos é uma janela do próprio app
 /// (`App::browse`), então aqui não há o que escolher.
 #[cfg(target_os = "android")]
-pub fn pick_open() -> Option<PathBuf> {
+pub fn pick_open(_ctx: &eframe::egui::Context) -> Option<PathBuf> {
     None
 }
 
@@ -106,10 +106,10 @@ pub fn pick_save(_title: &str, _filter: &str, ext: &str, suggested: &str) -> Opt
 }
 
 #[cfg(not(target_os = "android"))]
-pub fn pick_open() -> Option<PathBuf> {
+pub fn pick_open(ctx: &eframe::egui::Context) -> Option<PathBuf> {
     rfd::FileDialog::new()
-        .set_title("Abrir diagrama")
-        .add_filter("Diagrama ControLAB (JSON)", &["json"])
+        .set_title(crate::i18n::tr(ctx, "Abrir diagrama"))
+        .add_filter(crate::i18n::tr(ctx, "Diagrama ControLAB (JSON)"), &["json"])
         .pick_file()
 }
 

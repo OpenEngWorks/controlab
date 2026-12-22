@@ -16,18 +16,21 @@ pub fn raw(value: &Value) -> String {
         .map_or_else(|| value.to_string(), str::to_owned)
 }
 
-/// `formatDisplayNumber` from the previous renderer: pt-BR, at most 3 decimals.
-pub fn display_number(value: &Value) -> String {
+/// Localized result value with at most three decimal places.
+pub fn display_number(value: &Value, english: bool) -> String {
     match value {
         Value::Null => "—".into(),
-        Value::Number(n) => n.as_f64().map_or_else(|| n.to_string(), |n| pt_br(n, 3)),
+        Value::Number(n) => n
+            .as_f64()
+            .map_or_else(|| n.to_string(), |n| number(n, 3, english)),
         Value::String(s) => {
             let trimmed = s.trim();
             if trimmed.is_empty() || trimmed == "—" || trimmed == "None" {
                 return "—".into();
             }
             match trimmed.parse::<f64>() {
-                Ok(n) if n.is_finite() => pt_br(n, 3),
+                Ok(n) if n.is_finite() => number(n, 3, english),
+                _ if english => s.to_owned(),
                 _ => decimal_commas(s),
             }
         }
@@ -35,8 +38,8 @@ pub fn display_number(value: &Value) -> String {
     }
 }
 
-/// `Number.toLocaleString('pt-BR', {maximumFractionDigits})`.
-pub fn pt_br(n: f64, digits: usize) -> String {
+/// Group and round a numeric result without changing its stored value.
+pub fn number(n: f64, digits: usize, english: bool) -> String {
     if !n.is_finite() {
         return n.to_string();
     }
@@ -51,7 +54,7 @@ pub fn pt_br(n: f64, digits: usize) -> String {
     let mut grouped = String::new();
     for (i, ch) in int.chars().enumerate() {
         if i > 0 && (int.len() - i) % 3 == 0 {
-            grouped.push('.');
+            grouped.push(if english { ',' } else { '.' });
         }
         grouped.push(ch);
     }
@@ -63,12 +66,16 @@ pub fn pt_br(n: f64, digits: usize) -> String {
     if frac.is_empty() {
         format!("{sign}{grouped}")
     } else {
-        format!("{sign}{grouped},{frac}")
+        let decimal = if english { '.' } else { ',' };
+        format!("{sign}{grouped}{decimal}{frac}")
     }
 }
 
-/// Fixed decimals with a decimal comma, as the previous memorial tables showed.
-pub fn fixed(n: f64, digits: usize) -> String {
+/// Fixed decimals for root locus tables.
+pub fn fixed(n: f64, digits: usize, english: bool) -> String {
+    if english {
+        return format!("{n:.digits$}");
+    }
     format!("{n:.digits$}").replace('.', ",")
 }
 
@@ -262,6 +269,11 @@ mod tests {
 
     #[test]
     fn numbers_follow_the_previous_pt_br_formatting() {
+        assert_eq!(number(1234.5, 3, true), "1,234.5");
+        assert_eq!(display_number(&json!("16.336"), true), "16.336");
+        assert_eq!(fixed(2.25, 3, true), "2.250");
+        let pt_br = |n, digits| number(n, digits, false);
+        let display_number = |value: &Value| display_number(value, false);
         assert_eq!(pt_br(1234.5, 3), "1.234,5");
         assert_eq!(pt_br(12345.678, 3), "12.345,678");
         assert_eq!(pt_br(0.12345, 3), "0,123");

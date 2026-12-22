@@ -290,27 +290,34 @@ impl Controlab {
                     .exact_size(3.625 * rem)
                     .frame(egui::Frame::NONE)
                     .show(ui, |ui| {
-                        if let Some(page) = kit::rail(ui, &p, &id, 1.0) {
+                        if let Some(page) = kit::rail(ui, &p, &id) {
                             self.page = page.into();
                         }
                     });
             }
-            let (default, range) = if tablet {
-                (16.5 * rem, 13.5 * rem..=18.5 * rem)
-            } else {
-                (342.0, 260.0..=520.0)
-            };
-            egui::Panel::left(if tablet {
-                "sci-params-tablet"
-            } else {
-                "sci-params"
-            })
-            .default_size(default)
-            .size_range(range)
-            .resizable(!tablet)
-            .frame(frame)
-            .show(ui, |ui| self.parameters(ui, &p, &id, &module));
-            if tablet {
+            // Panel sizes are in logical points. Leave enough room for the figure
+            // even when a wide monitor has a large interface scale or a saved split.
+            let available = ui.available_width();
+            let single_column = available < 525.0;
+            let tabbed = tablet || available < 920.0;
+            if !single_column {
+                let (default, range) = if tabbed {
+                    (16.5 * rem, 13.5 * rem..=(18.5 * rem).min(available - 260.0))
+                } else {
+                    (342.0, 260.0..=(available - 640.0).min(520.0))
+                };
+                egui::Panel::left(if tabbed {
+                    "sci-params-tablet"
+                } else {
+                    "sci-params"
+                })
+                .default_size(default)
+                .size_range(range)
+                .resizable(!tabbed)
+                .frame(frame)
+                .show(ui, |ui| self.parameters(ui, &p, &id, &module));
+            }
+            if tabbed {
                 // `.sci-tablet-switcher`: the results live in a tab of the figure panel.
                 egui::CentralPanel::default().frame(frame).show(ui, |ui| {
                     let (bar, _) = ui.allocate_exact_size(
@@ -318,23 +325,28 @@ impl Controlab {
                         Sense::hover(),
                     );
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bar));
-                    let active = usize::from(tab == 2);
+                    let labels = ["Parâmetros", "Figura", "Resultados"];
+                    let first = usize::from(!single_column);
                     if let Some(i) = kit::segment_tabs(
                         &mut child,
                         &p,
-                        &["Figura", "Resultados"],
-                        active,
+                        &labels[first..],
+                        tab.saturating_sub(first),
                         0.75,
                         p.header,
                     ) {
-                        chosen = Some(i + 1);
+                        chosen = Some(i + first);
                     }
-                    self.plot_panel(ui, &p, &id, tab == 2);
+                    if single_column && tab == 0 {
+                        self.parameters(ui, &p, &id, &module);
+                    } else {
+                        self.plot_panel(ui, &p, &id, tab == 2);
+                    }
                 });
             } else {
                 egui::Panel::right("sci-results")
                     .default_size(480.0)
-                    .size_range(280.0..=760.0)
+                    .size_range(280.0..=(ui.available_width() - 360.0).clamp(280.0, 760.0))
                     .resizable(true)
                     .frame(frame)
                     .show(ui, |ui| {
@@ -552,6 +564,8 @@ impl Controlab {
                 let a = self.analyses.get_mut(id).unwrap();
                 a.revision += 1;
                 a.result = serde_json::Value::Null;
+                a.last_request = None;
+                a.refreshing_language = false;
                 a.figures.clear();
                 a.error.clear();
                 a.pending = false;
@@ -948,7 +962,13 @@ impl Controlab {
         ui.spacing_mut().item_spacing.y = 0.0;
         self.plot_width = ui.available_width() - 8.4;
         let stacked = self.analyses[id].figures.len() > 1;
-        let title = if stacked {
+        let title = if id == "time" && ui.available_width() < 410.0 {
+            if ui.available_width() < 285.0 {
+                ""
+            } else {
+                "Figura"
+            }
+        } else if stacked {
             "Figuras — Resposta no tempo"
         } else {
             results::figure_title(id)
@@ -1209,23 +1229,30 @@ impl Controlab {
             .show(ui, |ui| {
                 egui::Frame::new().inner_margin(10).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 12.0;
+                    let pad = if ui.available_width() < 350.0 { 6 } else { 20 };
                     for (key, caption, texture) in &figures {
                         let response = kit::frame(
                             p.surface,
                             p.border_strong,
                             4,
-                            egui::Margin::symmetric(20, 16),
+                            egui::Margin::symmetric(pad, 16),
                         )
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 12.0;
                             ui.set_width(ui.available_width());
+                            let g = kit::wrapped(
+                                ui,
+                                caption,
+                                sans(13.0, Weight::SemiBold),
+                                p.text,
+                                (ui.available_width() - 20.0).max(1.0),
+                            );
                             let (bar, _) = ui.allocate_exact_size(
-                                vec2(ui.available_width(), 31.0),
+                                vec2(ui.available_width(), (g.size().y + 10.0).max(31.0)),
                                 Sense::hover(),
                             );
                             fill(ui, bar, 0, p.header, Stroke::NONE);
                             hline(ui, bar.x_range(), bar.bottom() - 1.0, p.border_strong);
-                            let g = galley(ui, caption, sans(13.0, Weight::SemiBold), p.text, 0.0);
                             ui.painter().galley(
                                 pos2(bar.left() + 10.0, bar.center().y - g.size().y / 2.0),
                                 g,
