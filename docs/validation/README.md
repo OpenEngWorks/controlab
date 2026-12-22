@@ -3,7 +3,7 @@
 Este diretório reúne a documentação pública de validação científica, numérica, funcional, visual e de desempenho do motor computacional nativo em Rust do **ControLAB**.
 
 A validação cobre o escopo específico dos módulos de controle linear contínuo SISO, diagramas de blocos e interpretador `.m` avaliados frente a:
-- Derivações analíticas fechadas.
+- Derivações analíticas fechadas e exercícios do MIT e da Universidade de Michigan.
 - Execuções independentes em **MATLAB R2022b** (`9.13.0.2049777`, Control System Toolbox) para os casos testados.
 - Referências congeladas do motor Python legado (`be79347`, 152 casos de paridade).
 - Problemas acadêmicos de Sistemas de Controle II (UFERSA — 19 casos de Lugar Geométrico das Raízes e 9 questões de Projeto de Controladores).
@@ -16,6 +16,7 @@ A validação cobre o escopo específico dos módulos de controle linear contín
 
 | Documento | Conteúdo |
 |---|---|
+| [`university-control.md`](university-control.md) | Exercícios independentes, limites do interpretador, resultados no Windows e no Linux, Android e escalas de tela |
 | [`methodology.md`](methodology.md) | Classificação nas 4 categorias independentes, semântica explícita de especificações ($\xi$, $\omega_n$, $t_s$, $M_p$, $e_{ss}$), estabilidade interna e tolerâncias numéricas |
 | [`academic-validation.md`](academic-validation.md) | Resultados consolidados dos 19 casos de LGR e das 9 questões de Projeto de Controladores, incluindo a referência independente da Q8 e análises de robustez |
 | [`synthesis-comparison.md`](synthesis-comparison.md) | Comparação entre síntese clássica via LGR (`lgr_classic`) e síntese por restrições (`temporal_refined` / `auto_simplest`), provas de inviabilidade matemática e evidências visuais |
@@ -39,6 +40,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
 # 3. Suítes acadêmicas e de conformidade específicas
+cargo test -p controlab-engine --test university_control
 cargo test -p controlab-engine --test academic_lgr_validation
 cargo test -p controlab-engine --test academic_controllers_validation
 cargo test -p controlab-engine --test academic_requirements_compliance

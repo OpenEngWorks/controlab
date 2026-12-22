@@ -1280,3 +1280,185 @@ fn updater_states_render_cleanly_on_desktop_and_mobile() {
         }
     }
 }
+
+#[test]
+fn resizing_between_displays_keeps_the_primary_action_visible() {
+    // Physical resolution and platform scaling are independent of user zoom.
+    // Reuse the same state across rotations and changes of monitor.
+    for (touch, displays) in [
+        (
+            true,
+            &[
+                (640, 1136, 2.),
+                (720, 1280, 2.),
+                (1080, 2400, 3.),
+                (1280, 720, 2.),
+                (1536, 2048, 2.),
+                (2048, 1536, 2.),
+            ][..],
+        ),
+        (
+            false,
+            &[
+                (1280, 720, 1.),
+                (1366, 768, 1.),
+                (1920, 1080, 1.25),
+                (2560, 1440, 1.5),
+                (3440, 1440, 1.),
+                (3840, 2160, 2.),
+                (1920, 1080, 2.),
+            ][..],
+        ),
+    ] {
+        let ctx = if touch {
+            touch_context()
+        } else {
+            egui::Context::default()
+        };
+        let mut app = fixture(&ctx, false);
+        for &(width, height, dpi) in displays {
+            let w = width as f32 / dpi;
+            let h = height as f32 / dpi;
+            for id in ORDER {
+                app.page = id.into();
+                for pass in 0..4 {
+                    let mut input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(w, h) / ctx.zoom_factor(),
+                        )),
+                        ..Default::default()
+                    };
+                    input
+                        .viewports
+                        .get_mut(&egui::ViewportId::ROOT)
+                        .unwrap()
+                        .native_pixels_per_point = Some(dpi);
+                    let mut frame = ctx.run_ui(input, |ui| app.frame(ui));
+                    let shapes = std::mem::take(&mut frame.shapes);
+                    frame.drop_without_applying_deltas();
+                    for s in &shapes {
+                        assert_shape_geometry(&s.shape, id, w);
+                    }
+                    let action = shapes.iter().any(|s| {
+                        let Shape::Text(t) = &s.shape else {
+                            return false;
+                        };
+                        let bounds = egui::Rect::from_min_size(t.pos, t.galley.size());
+                        t.galley.text() == "Calcular"
+                            && ctx
+                                .content_rect()
+                                .intersect(s.clip_rect)
+                                .expand(1.)
+                                .contains_rect(bounds)
+                    });
+                    if pass == 3 {
+                        assert!(action, "Calcular clipped on {id}, {width}×{height} @{dpi}");
+                        assert!((ctx.pixels_per_point() - dpi * app.zoom).abs() < 0.01);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn time_results_do_not_turn_missing_metrics_into_zero_percent() {
+    let ctx = touch_context();
+    let mut app = fixture(&ctx, false);
+    app.page = "time".into();
+    let state = app.analyses.get_mut("time").unwrap();
+    state.mobile_tab = 2;
+    state.result =
+        json!({"details":{"stable":false,"step":{"overshoot_percent":null,"final_value":null}}});
+    for _ in 0..3 {
+        render_sized(&mut app, &ctx, 360., 780.);
+    }
+    let labels = render_sized(&mut app, &ctx, 360., 780.);
+    assert!(labels.contains("Sobressinal") && labels.contains("Instável"));
+    assert!(!labels.contains("0,0 %"));
+}
+
+#[test]
+fn all_studio_examples_execute_from_their_actual_sources() {
+    for (_, _, name, source) in studio::EXAMPLES {
+        let mut session = mscript::Session::new();
+        let result = session
+            .execute(source)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        match name {
+            "multiplicacao_matrizes.m" | "sistema_linear.m" => {
+                let mscript::Value::Numeric(v) = &result.outputs[0].value else {
+                    panic!("{name}")
+                };
+                let expected: &[f64] = if name == "sistema_linear.m" {
+                    &[4. / 3., 5. / 3.]
+                } else {
+                    &[19., 43., 22., 50.]
+                };
+                assert_eq!(v.data().len(), expected.len());
+                assert!(
+                    v.data()
+                        .iter()
+                        .zip(expected)
+                        .all(|(a, b)| (a - b).abs() < 1e-12)
+                );
+            }
+            _ => {
+                let points = result.plots[0].figure().series()[0].points();
+                assert!(points.len() > 50);
+                assert!(points.iter().flatten().all(|v| v.is_finite()));
+            }
+        }
+    }
+}
+
+#[test]
+fn phone_step_figure_keeps_axis_labels_clear_of_ticks() {
+    let ctx = touch_context();
+    let mut app = fixture(&ctx, true);
+    app.page = "home".into();
+    app.open_example(3);
+    app.script_plots = vec![json!({
+        "title":"Resposta ao degrau","xLabel":"Tempo (s)","yLabel":"Amplitude",
+        "series":[{"points":[[0.,0.],[2.,1.37232],[13.333,1.]]}]
+    })];
+    app.show_figures = true;
+    for (w, h) in [(320., 568.), (360., 640.), (390., 844.), (768., 1024.)] {
+        for _ in 0..3 {
+            render_sized(&mut app, &ctx, w, h);
+        }
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(w, h) / ctx.zoom_factor(),
+            )),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.frame(ui));
+        let shapes = std::mem::take(&mut output.shapes);
+        output.drop_without_applying_deltas();
+        let label = |text: &str| {
+            shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text() == text => {
+                        Some((s.shape.visual_bounding_rect(), s.clip_rect))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Missing {text} at width {w}"))
+        };
+        let (title, clip) = label("Amplitude");
+        let (tick, _) = label("0.68616");
+        assert!(title.right() < tick.left(), "{w}: {title:?}, {tick:?}");
+        assert!(
+            clip.expand(1.).contains_rect(title),
+            "{w}: {clip:?} {title:?}"
+        );
+        if h >= 640. {
+            let (x, clip) = label("Tempo (s)");
+            assert!(clip.expand(1.).contains_rect(x), "{w}: {clip:?} {x:?}");
+        }
+    }
+}

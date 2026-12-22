@@ -809,6 +809,7 @@ impl Controlab {
     fn figures(&mut self, ui: &mut Ui, p: &Palette) {
         let plots = self.script_plots.clone();
         let mut export = None;
+        let panel_height = ui.available_height();
         egui::ScrollArea::vertical().id_salt("studio-figures").auto_shrink([false, false]).show(ui, |ui| {
             egui::Frame::new().inner_margin(10).show(ui, |ui| {
                 if plots.is_empty() {
@@ -822,7 +823,8 @@ impl Controlab {
                             kit::text(ui, &format!("Figura {} · {title}", index + 1), sans(12.0, Weight::Regular), p.text);
                             ui.add_space(6.0);
                             let width = ui.available_width();
-                            let (rect, _) = ui.allocate_exact_size(vec2(width, (width * 340.0 / 680.0).max(180.0)), Sense::hover());
+                            let height = (width * 0.5).max(180.).min((panel_height - 52.).max(108.));
+                            let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
                             paint_figure(ui, p, rect, plot);
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                                 if kit::bar_button(ui, p, "Salvar SVG").clicked() {
@@ -1110,19 +1112,9 @@ impl Controlab {
             {
                 clear = true;
             }
-            kit::text(
-                ui,
-                "Nome · Valor",
-                sans(
-                    if self.layout.css_width <= 1000.0 {
-                        10.5
-                    } else {
-                        12.5
-                    },
-                    Weight::Regular,
-                ),
-                p.muted,
-            );
+            if ui.available_width() >= 155. {
+                kit::text(ui, "Nome · Valor", sans(12.5, Weight::Regular), p.muted);
+            }
         });
         if clear {
             self.clear_workspace();
@@ -1331,59 +1323,75 @@ fn bounds(plot: &Value) -> Option<(f64, f64, f64, f64)> {
 }
 
 fn tick(v: f64) -> String {
-    let s = format!("{:.4}", v);
-    let n: f64 = format!("{:.4e}", v).parse().unwrap_or(v);
-    let _ = s;
-    let text = format!("{}", (n * 1e12).round() / 1e12);
-    text.trim_end_matches(".0").to_owned()
+    if v == 0. {
+        return "0".into();
+    }
+    if !(0.001..1e5).contains(&v.abs()) {
+        return format!("{v:.3e}");
+    }
+    let rounded = format!("{v:.4e}").parse::<f64>().unwrap_or(v);
+    rounded.to_string()
 }
 
-/// Same geometry as `figures.js`, in a 680×340 view box scaled into `rect`.
+/// Reserve enough room for the actual glyphs even on a narrow, high-DPI screen.
 fn paint_figure(ui: &Ui, p: &Palette, rect: Rect, plot: &Value) {
     let Some((xmin, xmax, ymin, ymax)) = bounds(plot) else {
         return;
     };
-    let sx = rect.width() / 680.0;
-    let sy = rect.height() / 340.0;
-    let at = |x: f32, y: f32| pos2(rect.left() + x * sx, rect.top() + y * sy);
-    let px = |v: f64| 62.0 + ((v - xmin) / (xmax - xmin) * 590.0) as f32;
-    let py = |v: f64| 292.0 - ((v - ymin) / (ymax - ymin) * 265.0) as f32;
     let painter = ui.painter().with_clip_rect(rect);
+    let font = sans((rect.width() / 62.).clamp(10., 15.), Weight::Regular);
+    let ticks = |min: f64, max: f64| {
+        std::array::from_fn::<_, 5, _>(|i| {
+            painter.layout_no_wrap(
+                tick(min + (max - min) * i as f64 / 4.),
+                font.clone(),
+                p.muted,
+            )
+        })
+    };
+    let xs = ticks(xmin, xmax);
+    let ys = ticks(ymin, ymax);
+    let line = xs[0].size().y;
+    let widest = |ticks: &[std::sync::Arc<egui::Galley>]| {
+        ticks.iter().map(|g| g.size().x).fold(0., f32::max)
+    };
+    let left = rect.left() + line + widest(&ys) + 9.;
+    let right = rect.right() - widest(&xs) * 0.5 - 2.;
+    let top = rect.top() + line * 0.5 + 2.;
+    let bottom = rect.bottom() - 2. * line - 6.;
+    if left >= right || top >= bottom {
+        return;
+    }
+    let px = |v: f64| left + ((v - xmin) / (xmax - xmin)) as f32 * (right - left);
+    let py = |v: f64| bottom - ((v - ymin) / (ymax - ymin)) as f32 * (bottom - top);
     let axis = Stroke::new(1.0, p.border_strong);
-    painter.line_segment([at(62.0, 20.0), at(62.0, 292.0)], axis);
-    painter.line_segment([at(62.0, 292.0), at(652.0, 292.0)], axis);
-    let font = sans(11.0 * sx.min(sy).clamp(0.6, 1.4), Weight::Regular);
-    for i in 0..=4 {
-        let xv = xmin + (xmax - xmin) * i as f64 / 4.0;
-        let yv = ymin + (ymax - ymin) * i as f64 / 4.0;
-        painter.text(
-            at(px(xv), 306.0),
-            egui::Align2::CENTER_CENTER,
-            tick(xv),
-            font.clone(),
-            p.muted,
-        );
-        painter.text(
-            at(55.0, py(yv)),
-            egui::Align2::RIGHT_CENTER,
-            tick(yv),
-            font.clone(),
-            p.muted,
-        );
+    painter.line_segment([pos2(left, top), pos2(left, bottom)], axis);
+    painter.line_segment([pos2(left, bottom), pos2(right, bottom)], axis);
+    let stride = [1, 2, 4]
+        .into_iter()
+        .find(|&n| (right - left) * n as f32 / 4. >= widest(&xs) + 4.)
+        .unwrap_or(4);
+    for (i, (x, y)) in xs.into_iter().zip(ys).enumerate() {
+        let fraction = i as f32 / 4.;
+        if i % stride == 0 {
+            let x0 = left + fraction * (right - left) - x.size().x / 2.;
+            painter.galley(pos2(x0, bottom + 2.), x, p.muted);
+        }
+        let y0 = bottom - fraction * (bottom - top) - line / 2.;
+        painter.galley(pos2(left - 4. - y.size().x, y0), y, p.muted);
     }
     painter.text(
-        at(357.0, 329.0),
-        egui::Align2::CENTER_CENTER,
+        pos2((left + right) / 2., rect.bottom() - 1.),
+        egui::Align2::CENTER_BOTTOM,
         plot["xLabel"].as_str().unwrap_or("x"),
         font.clone(),
         p.muted,
     );
     let ylabel = plot["yLabel"].as_str().unwrap_or("y");
-    let g = ui.fonts_mut(|f| f.layout_no_wrap(ylabel.to_owned(), font.clone(), p.muted));
-    let center = at(13.0, 158.0);
+    let g = painter.layout_no_wrap(ylabel.to_owned(), font, p.muted);
     painter.add(
         egui::epaint::TextShape::new(
-            center + vec2(-g.size().y / 2.0, g.size().x / 2.0),
+            pos2(rect.left() + 1., (top + bottom + g.size().x) * 0.5),
             g,
             p.muted,
         )
@@ -1394,7 +1402,7 @@ fn paint_figure(ui: &Ui, p: &Palette, rect: Rect, plot: &Value) {
             .iter()
             .filter_map(|pt| Some((pt[0].as_f64()?, pt[1].as_f64()?)))
             .filter(|(x, y)| x.is_finite() && y.is_finite())
-            .map(|(x, y)| at(px(x), py(y)))
+            .map(|(x, y)| pos2(px(x), py(y)))
             .collect();
         let c = list(&s["color"]);
         let color = Color32::from_rgb(
