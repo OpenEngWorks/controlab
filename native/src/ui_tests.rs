@@ -1462,3 +1462,41 @@ fn phone_step_figure_keeps_axis_labels_clear_of_ticks() {
         }
     }
 }
+
+#[test]
+fn interface_scale_applies_to_every_page_and_settings() {
+    for (width, height) in [(320., 568.), (800., 600.), (1920., 1080.)] {
+        let ctx = touch_context();
+        let mut app = fixture(&ctx, false);
+        for scale in [90, 100, 110, 125, 150] {
+            app.prefs.scale = scale;
+            let zoom = Layout::new(width, scale as f32 / 100.0, true).rem;
+            for page in [
+                "home",
+                "apps",
+                "time",
+                "routh",
+                "lgr",
+                "frequency",
+                "controllers",
+                "state-space",
+                "home",
+            ] {
+                app.page = page.into();
+                app.settings = false;
+                for _ in 0..3 {
+                    render_sized(&mut app, &ctx, width, height);
+                }
+                assert!(
+                    (ctx.zoom_factor() - zoom).abs() < 0.001,
+                    "{page} at {width} / {scale}%"
+                );
+            }
+            app.settings = true;
+            render_sized(&mut app, &ctx, width, height);
+            let labels = render_sized(&mut app, &ctx, width, height);
+            assert!(labels.contains("Configurações"), "{width} / {scale}%");
+            assert!((ctx.zoom_factor() - zoom).abs() < 0.001);
+        }
+    }
+}

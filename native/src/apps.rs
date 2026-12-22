@@ -60,10 +60,10 @@ impl Controlab {
         let p = self.palette();
         if self.layout.mode == crate::Mode::Tablet {
             egui::Panel::left("apps-rail")
-                .exact_size(3.625 * crate::MEASURED_REM * self.layout.rem)
+                .exact_size(3.625 * crate::MEASURED_REM)
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {
-                    if let Some(id) = kit::rail(ui, &p, "apps", self.layout.rem) {
+                    if let Some(id) = kit::rail(ui, &p, "apps") {
                         self.page = id.into();
                     }
                 });
@@ -79,7 +79,7 @@ impl Controlab {
     }
 
     fn gallery(&mut self, ui: &mut Ui, p: &Palette) {
-        let narrow = self.layout.css_width < 768.0;
+        let narrow = self.layout.css_width.min(ui.ctx().content_rect().width()) < 768.0;
         let pad = if narrow { 14 } else { 26 };
         let width = (ui.available_width().min(1040.0) - 2.0 * pad as f32).max(100.0);
         egui::Frame::new()

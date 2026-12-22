@@ -330,9 +330,6 @@ impl Controlab {
                 "system".into()
             };
         }
-        if prefs.scale == 0 {
-            prefs.scale = 100;
-        }
         #[cfg(target_os = "android")]
         if prefs.folder.is_empty()
             && let Some(p) = android::workspace_dir()
@@ -411,7 +408,11 @@ impl Controlab {
     }
 
     /// State with no I/O started; `new` and the tests build on it.
-    fn with(ctx: egui::Context, schema: Schema, prefs: Preferences) -> Self {
+    fn with(ctx: egui::Context, schema: Schema, mut prefs: Preferences) -> Self {
+        prefs.scale = match prefs.scale {
+            0 => 100,
+            scale => scale.clamp(80, 150),
+        };
         let analyses = schema
             .iter()
             .map(|(id, m)| (id.clone(), Analysis::new(m)))
@@ -1413,28 +1414,28 @@ impl Controlab {
         self.layout = Layout::new(css_width, self.prefs.scale as f32 / 100.0, touch);
         self.layout.keyboard_open = touch && (ctx.text_edit_focused() || self.safe_area.ime > 0.0);
         kit::set_layout(&ctx, self.layout);
-        // App pages are sized in rem, Início (`studio.css`) and the gallery in CSS px.
-        let target = if self.in_app() { self.layout.rem } else { 1.0 };
+        // One zoom for the entire context, including overlays and the diagram viewport.
+        let target = self.layout.rem;
         self.zoom = target;
         if (zoom - target).abs() > 0.001 {
             ctx.set_zoom_factor(target);
             ctx.request_repaint();
         }
         let p = self.palette();
-        let k = if self.in_app() { 1.0 } else { self.layout.rem };
+
         let title = match self.page.as_str() {
             "home" => "Início",
             "apps" => "Apps",
             id => apps::title(id).unwrap_or("Apps"),
         };
         egui::Panel::top("shell")
-            .exact_size(46.0 * k)
+            .exact_size(46.0)
             .frame(egui::Frame::NONE)
             // The active tab continues into the page below without a dividing line.
             .show_separator_line(false)
             .show(ui, |ui| {
                 let desktop = self.layout.mode == Mode::Desktop;
-                match kit::top_bar(ui, &p, &self.page, title, k, desktop) {
+                match kit::top_bar(ui, &p, &self.page, title, desktop) {
                     Some(kit::ShellAction::Navigate(id)) => self.page = id.into(),
                     Some(kit::ShellAction::Settings) => self.settings = true,
                     None => {}
@@ -1444,10 +1445,10 @@ impl Controlab {
             // `.sci-bottom-nav`: module navigation of the phone layout.
             let page = self.page.clone();
             egui::Panel::bottom("bottom-nav")
-                .exact_size(3.5 * MEASURED_REM * k)
+                .exact_size(3.5 * MEASURED_REM)
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {
-                    if let Some(id) = kit::bottom_nav(ui, &p, &page, k) {
+                    if let Some(id) = kit::bottom_nav(ui, &p, &page) {
                         self.page = id.into();
                     }
                 });
@@ -1536,11 +1537,6 @@ impl eframe::App for Controlab {
             });
             #[cfg(target_os = "android")]
             let closed = {
-                self.zoom = 1.0;
-                if (ctx.zoom_factor() - 1.0).abs() > 0.001 {
-                    ctx.set_zoom_factor(1.0);
-                    ctx.request_repaint();
-                }
                 editor.safe_area = blocklab_gui::safe_area::SafeArea {
                     top: self.safe_area.top,
                     bottom: self.safe_area.bottom.max(self.safe_area.ime),

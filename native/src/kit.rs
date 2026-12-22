@@ -176,13 +176,11 @@ pub enum ShellAction {
 
 /// `.home-top-bar` / `.sci-top-bar`: 46 px teal bar with the INÍCIO and APPS tabs. Below
 /// 1024 px the rail or the bottom navigation takes over and the bar shows the page `title`.
-/// `k` scales rem sizes on pages that are not zoomed in rem (Início and Apps).
 pub fn top_bar(
     ui: &mut Ui,
     p: &Palette,
     page: &str,
     title: &str,
-    k: f32,
     tabs: bool,
 ) -> Option<ShellAction> {
     let home = page == "home" || page == "apps";
@@ -195,9 +193,16 @@ pub fn top_bar(
         } else {
             17.0
         };
-        let g = galley(ui, title, sans(15.0 * k, Weight::Bold), p.on_shell, -0.1);
+        let g = ellipsized(
+            ui,
+            title,
+            sans(15.0, Weight::Bold),
+            p.on_shell,
+            -0.1,
+            (rect.width() - left - 54.0).max(1.0),
+        );
         ui.painter().galley(
-            pos2(rect.left() + left * k, rect.center().y - g.size().y / 2.0),
+            pos2(rect.left() + left, rect.center().y - g.size().y / 2.0),
             g,
             p.on_shell,
         );
@@ -206,18 +211,18 @@ pub fn top_bar(
     // The active tab takes the colour of what lies under it: the ribbon of Início and of
     // the apps, or the background of the Apps gallery.
     let under = if page == "apps" { p.bg } else { p.header };
-    let padding = 29.2 * k;
+    let padding = 29.2;
     let radius = CornerRadius {
         nw: 4,
         ne: 4,
         sw: 0,
         se: 0,
     };
-    let mut x = rect.left() + 6.0 * k;
+    let mut x = rect.left() + 6.0;
     for (id, label) in TABS.iter().copied().filter(|_| tabs) {
         let active = current == id;
         let font = sans(
-            if home { 12.5 } else { 12.0 } * k,
+            if home { 12.5 } else { 12.0 },
             if active || home {
                 Weight::Bold
             } else {
@@ -260,14 +265,14 @@ pub fn top_bar(
         {
             action = Some(ShellAction::Navigate(id));
         }
-        x = tab.right() + 2.0 * k;
+        x = tab.right() + 2.0;
     }
     let gear = Rect::from_min_size(
         pos2(
-            rect.right() - if home { 50.0 } else { 42.0 } * k,
-            rect.top() + 2.0 * k,
+            rect.right() - if home { 50.0 } else { 42.0 },
+            rect.top() + 2.0,
         ),
-        vec2(33.0 * k, 42.0 * k),
+        vec2(33.0, 42.0),
     );
     let response = ui
         .interact(gear, ui.id().with("settings"), Sense::click())
@@ -278,7 +283,7 @@ pub fn top_bar(
     let alpha = if response.hovered() { 1.0 } else { 0.85 };
     icons::paint(
         ui,
-        Rect::from_center_size(gear.center(), vec2(19.0 * k, 19.0 * k)),
+        Rect::from_center_size(gear.center(), vec2(19.0, 19.0)),
         icons::GEAR,
         p.on_shell.gamma_multiply(alpha),
     );
@@ -1176,12 +1181,12 @@ pub fn bottom_nav_colors(p: &Palette) -> (Color32, Color32) {
 }
 
 /// `.sci-bottom-nav`: scrollable icon bar of the phone layout; keeps the active item visible.
-pub fn bottom_nav(ui: &mut Ui, p: &Palette, page: &str, k: f32) -> Option<&'static str> {
+pub fn bottom_nav(ui: &mut Ui, p: &Palette, page: &str) -> Option<&'static str> {
     let rect = ui.max_rect();
     let (bg, border) = bottom_nav_colors(p);
     fill(ui, rect, 0, bg, Stroke::NONE);
     hline(ui, rect.x_range(), rect.top(), border);
-    let rem = crate::MEASURED_REM * k;
+    let rem = crate::MEASURED_REM;
     let last = ui.data(|d| d.get_temp::<String>(egui::Id::new("bottom-nav-page")));
     let changed = last.as_deref() != Some(page);
     ui.data_mut(|d| d.insert_temp(egui::Id::new("bottom-nav-page"), page.to_owned()));
@@ -1258,11 +1263,11 @@ pub fn bottom_nav(ui: &mut Ui, p: &Palette, page: &str, k: f32) -> Option<&'stat
 }
 
 /// `.sci-rail`: vertical section rail of the tablet layout.
-pub fn rail(ui: &mut Ui, p: &Palette, page: &str, k: f32) -> Option<&'static str> {
+pub fn rail(ui: &mut Ui, p: &Palette, page: &str) -> Option<&'static str> {
     let rect = ui.max_rect();
     fill(ui, rect, 0, p.surface, Stroke::NONE);
     vline(ui, rect.right() - 1.0, rect.y_range(), p.border_strong);
-    let rem = crate::MEASURED_REM * k;
+    let rem = crate::MEASURED_REM;
     let item_h = 3.625 * rem;
     let mut chosen = None;
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));

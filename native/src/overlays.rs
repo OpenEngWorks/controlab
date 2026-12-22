@@ -313,9 +313,16 @@ impl Controlab {
                     self.settings = false;
                 }
             });
-        let width = 678.0f32.min(screen.width() - 32.0);
+        let small = screen.width() < 380.0;
+        let width = 678.0f32.min(screen.width() - if small { 12.0 } else { 32.0 });
         let compact = screen.width() < 600.0;
-        let body_pad = if compact { 16.0 } else { 24.0 };
+        let body_pad = if small {
+            8.0
+        } else if compact {
+            16.0
+        } else {
+            24.0
+        };
         let mut theme_choice = None;
         let mut scale_choice = None;
         let mut auto_check_toggled: Option<bool> = None;
@@ -330,14 +337,18 @@ impl Controlab {
                 let (head, _) = ui.allocate_exact_size(vec2(width, 87.0), Sense::hover());
                 fill(ui, head, egui::CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 }, p.header, Stroke::NONE);
                 hline(ui, head.x_range(), head.bottom() - 1.0, p.border);
-                let icon = Rect::from_min_size(pos2(head.left() + 24.0, head.center().y - 19.0), vec2(38.0, 38.0));
-                fill(ui, icon, 6, p.accent.gamma_multiply(0.12), Stroke::new(1.0, p.accent.gamma_multiply(0.3)));
-                icons::paint(ui, icon.shrink(9.0), icons::GEAR, p.accent);
-                let g = galley(ui, "Configurações & Sobre", sans(18.5, Weight::Bold), p.text, 0.0);
-                ui.painter().galley(pos2(icon.right() + 14.0, head.center().y - 20.0), g, p.text);
-                let g = kit::ellipsized(ui, concat!("ControLAB v", env!("CARGO_PKG_VERSION"), " • Engenharia de Controle"), sans(12.5, Weight::Regular), p.muted, 0.0, (width-140.0).max(80.0));
-                ui.painter().galley(pos2(icon.right() + 14.0, head.center().y + 5.0), g, p.muted);
-                let close = Rect::from_center_size(pos2(head.right() - 42.0, head.center().y), vec2(32.0, 32.0));
+                let title_x = head.left() + if small { 12.0 } else { 76.0 };
+                if !small {
+                    let icon = Rect::from_min_size(pos2(head.left() + 24.0, head.center().y - 19.0), vec2(38.0, 38.0));
+                    fill(ui, icon, 6, p.accent.gamma_multiply(0.12), Stroke::new(1.0, p.accent.gamma_multiply(0.3)));
+                    icons::paint(ui, icon.shrink(9.0), icons::GEAR, p.accent);
+                }
+                let close = Rect::from_center_size(pos2(head.right() - if small { 23.0 } else { 42.0 }, head.center().y), vec2(32.0, 32.0));
+                let text_width = (close.left() - title_x - 6.0).max(1.0);
+                let g = kit::ellipsized(ui, "Configurações & Sobre", sans(if small { 15.0 } else { 18.5 }, Weight::Bold), p.text, 0.0, text_width);
+                ui.painter().galley(pos2(title_x, head.center().y - 20.0), g, p.text);
+                let g = kit::ellipsized(ui, concat!("ControLAB v", env!("CARGO_PKG_VERSION"), " • Engenharia de Controle"), sans(12.5, Weight::Regular), p.muted, 0.0, text_width);
+                ui.painter().galley(pos2(title_x, head.center().y + 5.0), g, p.muted);
                 let r = ui.interact(close, ui.id().with("close-settings"), Sense::click()).on_hover_text("Fechar");
                 if r.hovered() {
                     fill(ui, close, 4, p.inset, Stroke::NONE);
@@ -346,7 +357,7 @@ impl Controlab {
                 if r.clicked() {
                     self.settings = false;
                 }
-                let body_height = (screen.height() - top * 2.0 - 87.0).max(200.0);
+                let body_height = (screen.height() - top * 2.0 - 87.0).max(40.0);
                 egui::ScrollArea::vertical().id_salt("settings-body").max_height(body_height).min_scrolled_height(body_height.min(760.0)).show(ui, |ui| {
                     egui::Frame::new().inner_margin(body_pad).show(ui, |ui| {
                         ui.set_width(width - 2.0*body_pad);
@@ -355,7 +366,7 @@ impl Controlab {
                         card(ui, p, |ui| {
                             ui.spacing_mut().item_spacing.y = 12.0;
                             row(ui, p, "Idioma do aplicativo", |ui| {
-                                ui.set_max_width(170.0);
+                                ui.set_max_width(ui.available_width().min(170.0));
                                 let mut language = "pt-BR".to_owned();
                                 kit::select_with(ui, p, egui::Id::new("settings-language"), &[["pt-BR".into(), "Português (Brasil)".into()], ["en".into(), "English".into()]], &mut language, sans(15.0, Weight::Regular), 42.0);
                             });
@@ -428,17 +439,8 @@ impl Controlab {
                                             );
                                         });
                                         ui.add_space(6.0);
-                                        kit::paragraph(
-                                            ui,
-                                            &format!(
-                                                "Formato detectado: {}.",
-                                                env_info.install_format.display_pt_br()
-                                            ),
-                                            sans(12.8, Weight::Regular),
-                                            p.muted,
-                                        );
                                         let capability = if policy.trusted_keys.is_empty() {
-                                            "Consulta e download disponíveis. Esta compilação não tem uma chave pública confiável para instalação automática."
+                                            "Consulta e download disponíveis. Instalação automática sem chave confiável bloqueada."
                                         } else if env_info.install_format == controlab_updater::InstallFormat::LinuxPortable {
                                             "Nesta instalação portátil, baixe o AppImage e faça a substituição manualmente."
                                         } else {
@@ -547,6 +549,7 @@ impl Controlab {
         }
         if let Some(scale) = scale_choice {
             self.prefs.scale = scale;
+            ctx.request_repaint();
             self.save_preferences();
         }
         if let Some(enabled) = auto_check_toggled {
@@ -1144,7 +1147,12 @@ fn joined(
     options: &[(&str, &str)],
     value: &str,
 ) -> Option<String> {
-    let font = sans(13.0, Weight::Regular);
+    let size = if ui.available_width() < 207.0 {
+        11.0
+    } else {
+        13.0
+    };
+    let font = sans(size, Weight::Regular);
     let mut widths: Vec<f32> = options
         .iter()
         .map(|(_, l)| galley(ui, l, font.clone(), p.text, 0.0).size().x + 26.0)
@@ -1179,7 +1187,7 @@ fn joined(
             ui,
             label,
             sans(
-                13.0,
+                size,
                 if active {
                     Weight::SemiBold
                 } else {

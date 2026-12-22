@@ -290,7 +290,7 @@ impl Controlab {
                     .exact_size(3.625 * rem)
                     .frame(egui::Frame::NONE)
                     .show(ui, |ui| {
-                        if let Some(page) = kit::rail(ui, &p, &id, 1.0) {
+                        if let Some(page) = kit::rail(ui, &p, &id) {
                             self.page = page.into();
                         }
                     });

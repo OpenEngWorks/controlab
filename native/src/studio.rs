@@ -63,11 +63,13 @@ impl Controlab {
     pub(crate) fn studio(&mut self, ui: &mut Ui) {
         let p = self.palette();
         egui::Panel::top("studio-ribbon")
-            .exact_size(if self.layout.css_width < 768.0 {
-                74.0
-            } else {
-                84.0
-            })
+            .exact_size(
+                if self.layout.css_width.min(ui.ctx().content_rect().width()) < 768.0 {
+                    74.0
+                } else {
+                    84.0
+                },
+            )
             .frame(egui::Frame::NONE.fill(p.header))
             .show(ui, |ui| self.studio_ribbon(ui, &p));
         egui::Panel::top("studio-folder")
@@ -76,25 +78,27 @@ impl Controlab {
             .show(ui, |ui| self.folder_bar(ui, &p));
         if self.layout.mode == crate::Mode::Tablet {
             egui::Panel::left("studio-rail")
-                .exact_size(3.625 * crate::MEASURED_REM * self.layout.rem)
+                .exact_size(3.625 * crate::MEASURED_REM)
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {
-                    if let Some(id) = kit::rail(ui, &p, "home", self.layout.rem) {
+                    if let Some(id) = kit::rail(ui, &p, "home") {
                         self.page = id.into();
                     }
                 });
         }
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::NONE
-                    .fill(p.bg)
-                    .inner_margin(if self.layout.css_width < 768.0 { 0 } else { 6 }),
-            )
+            .frame(egui::Frame::NONE.fill(p.bg).inner_margin(
+                if self.layout.css_width.min(ui.ctx().content_rect().width()) < 768.0 {
+                    0
+                } else {
+                    6
+                },
+            ))
             .show(ui, |ui| {
                 let side_frame = egui::Frame::NONE.fill(p.surface);
                 // Below 768 px the previous Studio hid both side columns.
-                let narrow = self.layout.css_width < 768.0;
-                let compact = self.layout.css_width <= 1000.0;
+                let narrow = self.layout.css_width.min(ui.ctx().content_rect().width()) < 768.0;
+                let compact = self.layout.css_width.min(ui.ctx().content_rect().width()) <= 1000.0;
                 if !self.focus_layout && !narrow {
                     egui::Panel::left(if compact {
                         "studio-files-compact"
@@ -156,7 +160,7 @@ impl Controlab {
     fn studio_ribbon(&mut self, ui: &mut Ui, p: &Palette) {
         let rect = ui.max_rect();
         hline(ui, rect.x_range(), rect.bottom() - 1.0, p.border);
-        let compact = self.layout.css_width < 768.0;
+        let compact = self.layout.css_width.min(ui.ctx().content_rect().width()) < 768.0;
         let inner = rect.shrink2(if compact {
             vec2(6.0, 3.0)
         } else {
@@ -305,7 +309,7 @@ impl Controlab {
                     });
                 });
             });
-        if self.layout.css_width <= 1000.0 {
+        if self.layout.css_width.min(ui.ctx().content_rect().width()) <= 1000.0 {
             return;
         }
         let g = galley(ui, &self.status, sans(11.0, Weight::Regular), p.muted, 0.0);
@@ -388,7 +392,7 @@ impl Controlab {
                 json!({"action":"script_request","operation":"list","path":self.prefs.folder}),
             );
         }
-        let narrow = self.layout.css_width < 768.0;
+        let narrow = self.layout.css_width.min(ui.ctx().content_rect().width()) < 768.0;
         if !narrow {
             kit::text(ui, "Pasta atual:", sans(11.0, Weight::Regular), p.muted);
         }
@@ -945,7 +949,7 @@ impl Controlab {
         kit::panel_header(ui, p, "Command Window", true, |ui| {
             kit::text(
                 ui,
-                if self.layout.css_width < 400.0 {
+                if self.layout.css_width.min(ui.ctx().content_rect().width()) < 400.0 {
                     "↑ ↓ · Enter executa"
                 } else {
                     "Histórico: ↑ ↓  ·  Enter executa"
