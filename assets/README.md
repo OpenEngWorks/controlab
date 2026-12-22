@@ -3,13 +3,14 @@
 Esta é a fonte canônica dos recursos de apresentação usados pela UI e pelo motor Rust.
 Fontes e ícones foram preservados byte a byte durante a remoção da interface web.
 O catálogo recebeu instruções de build atualizadas para Cargo/Gradle.
-`manifest.json` registra SHA-256 das fontes, ícones, catálogo e licenças.
+`manifest.json` registra SHA-256 das fontes, ícones, catálogos e licenças.
 
 - `fonts/ibm-plex-sans`: pesos usados na interface e nos gráficos. Licença SIL OFL.
 - `fonts/jetbrains-mono`: editor, console e valores científicos. Licença SIL OFL.
 - `fonts/katex`: somente arquivos TTF usados pela composição TeX nativa; não contém KaTeX JS/CSS.
 - `icons`: marca do aplicativo em PNG/SVG.
-- `locales/en.json`: catálogo da engine científica. A UI nativa permanece em português.
+- `locales/en.json` reúne as traduções compartilhadas pelo motor científico e pela interface.
+- `locales/ui-en.json` complementa o catálogo com rótulos do Studio, das análises, do atualizador e do editor de diagramas. O idioma padrão é português do Brasil. A escolha de inglês fica salva nas preferências locais.
 
 O Rust incorpora as fontes da UI durante a compilação. O motor resolve estes
 recursos por `crates/control-engine/src/resources.rs`: `CONTROLAB_ASSETS`,
