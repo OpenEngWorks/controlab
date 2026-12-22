@@ -231,6 +231,13 @@ pub fn analyze(p: &Value) -> Result<Value> {
         (min - 0.04 * range).min(0.),
         max + 0.20 * range,
     );
+    let annotation = |value: String| {
+        if p["language"] == "en" {
+            value
+        } else {
+            value.replace('.', ",")
+        }
+    };
     step.axes();
     step.line(&t, &y, "#000000", 2., "");
     if let Some(final_value) = final_value.filter(|v| (step.bounds.2..=step.bounds.3).contains(v)) {
@@ -244,7 +251,7 @@ pub fn analyze(p: &Value) -> Result<Value> {
         step.label(
             t[t.len() - 1],
             final_value,
-            &format!("{final_value:0.2}").replace('.', ","),
+            &annotation(format!("{final_value:0.2}")),
             6.,
             0.,
             false,
@@ -261,9 +268,8 @@ pub fn analyze(p: &Value) -> Result<Value> {
             format!("Mp {:0.1}%", os.unwrap())
         } else {
             format!("{peak:0.2}")
-        }
-        .replace('.', ",");
-        step.label(peak_time, peak, &label, 10., -8., true);
+        };
+        step.label(peak_time, peak, &annotation(label), 10., -8., true);
     }
     step.legend(&[("Resposta ao degrau y(t)", "#000000", false)], false);
     let (mut image, mut svg) = step.finish()?;
